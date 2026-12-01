@@ -45,17 +45,19 @@ Before backend/frontend/device/hardware interface changes, read:
 - protocol/events/events.json
 - relevant schemas and canonical examples under protocol/schemas/ and protocol/examples/
 - docs/integration/DELIVERY_PLAYBOOK.md
+- For M3/M7 persistence work: docs/integration/DATABASE_BACKEND_CONTRACT.md and docs/roles/M7_DATABASE_SCOPE.md
 
 The existing shared protocol is authoritative. Keep its envelope and event names. Missing capabilities require a versioned contract proposal, schema/examples updates, validation and review by affected owners. Mock data is for parallel development, not proof of hardware behavior.
 
 ## Architectural boundaries
 - apps/flutter_app/: UI, editor, circuit designer, instruments and presentation. No MCU register semantics.
 - apps/desktop_backend/: REST/WebSocket, project/session lifecycle, orchestration, process management and engine adapters.
+- apps/desktop_backend/app/persistence/: M7-owned persistence package only; database models, repositories, migrations, backup and persistence-specific exceptions. It must not replace M3 runtime/API components.
 - engine/qemu/: pinned QEMU version/source, patch series, apply/build/run scripts and QEMU-specific code.
 - engine/lpc1768/: project-owned register/peripheral specifications, memory map, pin maps and hardware tests.
 - engine/common/: engine-independent event, time, debug and register abstractions where appropriate.
 - protocol/: versioned cross-module schemas, commands, events and canonical examples.
-- external device models: sensors, displays, motors, ESP modules, Bluetooth modules and PHYs. Inspect existing layout before adding paths.
+- external device models: sensors, displays, motors, ESP modules, Bluetooth modules, PHYs and other devices. Inspect existing layout before adding paths.
 - tests/: unit, contract, integration and end-to-end proof.
 
 These are ownership boundaries, not an instruction to create every directory immediately. Preserve the existing layout.
@@ -63,9 +65,20 @@ These are ownership boundaries, not an instruction to create every directory imm
 ## Backend continuation
 The FastAPI backend, EngineInterface and FakeEngineAdapter already exist. The fake adapter supports UI/API development but does not execute LPC1768 instructions.
 
-QemuProcessManager exists on feature/m3-qemu-process-manager and was not safely integrated into main at the last review. Inspect docs/BRANCH_STATUS.md and the live PR before touching it.
+QemuProcessManager exists on the backend integration work; inspect docs/BRANCH_STATUS.md and the live PR/branch state before touching it.
 
 Keep REST routes and WebSocket contracts independent of QEMU internals. A QEMU adapter must implement the engine abstraction. Process lifecycle must cover multiple sessions, duplicate starts, stdout/stderr, termination, timeout/kill and app shutdown. Do not execute shell strings; use argument arrays and validate paths.
+
+### M3 / M7 ownership boundary
+- M3 owns FastAPI routes, SimulationService, SessionManager, EventManager, runtime state, process/engine orchestration and WebSocket broadcasting.
+- M7 owns the isolated persistence package, ORM models, repositories, migrations, backup/recovery and persistence tests.
+- M3 owns wiring persistence into runtime/API lifecycle. M7 must not independently rewrite M3-owned files.
+- Session IDs, session statuses, firmware metadata semantics and event envelopes must remain compatible with the existing protocol.
+- First M7 delivery is limited to session persistence, firmware metadata persistence and selected event persistence.
+- Project management and hardware configuration persistence are deferred until those first three capabilities are integrated and tested.
+- M3 and M7 must approve actual repository signatures, SQLAlchemy sync/async strategy, transaction/session lifecycle, event persistence policy and recovery behavior before full implementation.
+- Do not let a database write block every simulated instruction or persist every CPU register refresh.
+- The current `main` and `develop` branches have diverged. Do not assume a branch based on main can safely PR to develop. The project owner must confirm the common backend baseline; agents must not independently reconcile or rewrite shared branches.
 
 ## QEMU rules
 - QEMU is the selected engine.
