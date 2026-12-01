@@ -69,6 +69,30 @@ class TestESP8266(unittest.TestCase):
         self.assertFalse(state["connected"])
         self.assertEqual(state["wifi_mode"], 1)
 
+    def test_wifi_mode_query(self):
+        self.device.wifi_mode = 3
+
+        result = self.device.process_at_command("AT+CWMODE?")
+
+        self.assertEqual(result, "+CWMODE:3\r\nOK")
+
+    def test_wifi_disconnect_command(self):
+        self.device.wifi_enabled = True
+        self.device.ssid = "TestNetwork"
+        self.device.ip_address = "192.168.1.10"
+
+        result = self.device.process_at_command("AT+CWQAP")
+
+        self.assertEqual(result, "OK")
+        self.assertFalse(self.device.wifi_enabled)
+        self.assertIsNone(self.device.ssid)
+        self.assertIsNone(self.device.ip_address)
+
+    def test_invalid_wifi_mode_text(self):
+        result = self.device.process_at_command("AT+CWMODE=abc")
+
+        self.assertEqual(result, "ERROR")
+        self.assertEqual(self.device.wifi_mode, 1)
 
 if __name__ == "__main__":
     unittest.main()
