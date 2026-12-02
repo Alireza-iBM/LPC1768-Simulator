@@ -1,0 +1,7 @@
+Component: LPC1768 QEMU machine support (M2)
+Upstream: https://github.com/qemu/qemu
+QEMU version: v11.1.3
+Base commit: 005c61c0ef6f6ae615283440b4bb7be51b2c6ddd
+Patch commit: da33b2d4d088df5158e97abe460016a8bb720437
+Patch order: 0001-lpc1768-machine-support.patch
+Patch SHA-256: 4ad3540f4828e3cb11f0deaece28433c744f8f7136f63b60737b12735614f22b
