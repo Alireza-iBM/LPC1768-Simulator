@@ -1,0 +1,3730 @@
+From da33b2d4d088df5158e97abe460016a8bb720437 Mon Sep 17 00:00:00 2001
+From: ariashamsi2496 <ariashamsi2496@gmail.com>
+Date: Wed, 2 Dec 2026 18:12:20 +0330
+Subject: [PATCH] Add LPC1768 machine support and tests
+
+---
+ configs/devices/arm-softmmu/default.mak |    1 +
+ docs/lpc1768-m2-bringup.md              |  148 +++
+ hw/arm/Kconfig                          | 1465 ++++++++++++-----------
+ hw/arm/lpc1768.c                        |  201 ++++
+ hw/arm/meson.build                      |    1 +
+ hw/char/Kconfig                         |  197 +--
+ hw/char/lpc1768_uart.c                  |  405 +++++++
+ hw/char/meson.build                     |    1 +
+ hw/gpio/Kconfig                         |    3 +
+ hw/gpio/lpc1768_gpio.c                  |  386 ++++++
+ hw/gpio/meson.build                     |    2 +
+ include/hw/char/lpc1768_uart.h          |   46 +
+ include/hw/gpio/lpc1768_gpio.h          |   50 +
+ subprojects/keycodemapdb.wrap           |    2 +-
+ tests/qtest/lpc1768-flash-test.c        |   89 ++
+ tests/qtest/lpc1768-gpio-test.c         |  260 ++++
+ tests/qtest/lpc1768-memmap-test.c       |   36 +
+ tests/qtest/lpc1768-memory-test.c       |   96 ++
+ tests/qtest/lpc1768-uart-test.c         |  154 +++
+ tests/qtest/meson.build                 |    5 +
+ 20 files changed, 2721 insertions(+), 827 deletions(-)
+ create mode 100644 docs/lpc1768-m2-bringup.md
+ create mode 100644 hw/arm/lpc1768.c
+ create mode 100644 hw/char/lpc1768_uart.c
+ create mode 100644 hw/gpio/lpc1768_gpio.c
+ create mode 100644 include/hw/char/lpc1768_uart.h
+ create mode 100644 include/hw/gpio/lpc1768_gpio.h
+ create mode 100644 tests/qtest/lpc1768-flash-test.c
+ create mode 100644 tests/qtest/lpc1768-gpio-test.c
+ create mode 100644 tests/qtest/lpc1768-memmap-test.c
+ create mode 100644 tests/qtest/lpc1768-memory-test.c
+ create mode 100644 tests/qtest/lpc1768-uart-test.c
+
+diff --git a/configs/devices/arm-softmmu/default.mak b/configs/devices/arm-softmmu/default.mak
+index 71cf164..c748e82 100644
+--- a/configs/devices/arm-softmmu/default.mak
++++ b/configs/devices/arm-softmmu/default.mak
+@@ -41,3 +41,4 @@
+ # CONFIG_FSL_IMX7=n
+ # CONFIG_FSL_IMX6UL=n
+ # CONFIG_ALLWINNER_H3=n
++CONFIG_LPC1768=y
+diff --git a/docs/lpc1768-m2-bringup.md b/docs/lpc1768-m2-bringup.md
+new file mode 100644
+index 0000000..00db498
+--- /dev/null
++++ b/docs/lpc1768-m2-bringup.md
+@@ -0,0 +1,148 @@
++# LPC1768 M2 — QEMU Bring-up Notes
++
++## 1. Purpose
++
++This document records the initial setup and execution tests for the custom LPC1768 machine in QEMU.
++
++The results below describe only the tests actually performed. They do not imply that every hardware feature has been fully validated.
++
++## 2. Environment
++
++- QEMU source directory: `/c/LPC1768-Development/qemu`
++
++- Build directory: `build`
++
++- QEMU executable: `build/qemu-system-arm.exe`
++
++- Custom machine: `lpc1768`
++
++- Sample firmware: `/c/LPC1768-Development/lpc1768-test/lpc1768-test.elf`
++
++The working tree contains custom LPC1768 changes and backup files. Inspect `git status --short` before modifying or restoring existing files.
++
++## 3. Build QEMU
++
++Run from the QEMU repository root:
++```bash
++ninja -C build qemu-system-arm.exe
++```
++
++A successful build should finish without a Ninja error.
++
++## 4. Verify machine registration
++```bash
++./build/qemu-system-arm.exe -machine help
++```
++
++Expected evidence: the output includes the `lpc1768` machine.
++
++## 5. Start without firmware
++```bash
++./build/qemu-system-arm.exe \
++  -M lpc1768 \
++  -display none \
++  -monitor none \
++  -serial none \
++  -S \
++  -qtest stdio
++```
++
++This starts the machine paused and opens the qtest interface. Stop it with `Ctrl+C` when finished.
++
++## 6. Run sample firmware
++```bash
++timeout 3s ./build/qemu-system-arm.exe \
++  -M lpc1768 \
++  -kernel /c/LPC1768-Development/lpc1768-test/lpc1768-test.elf \
++  -display none \
++  -monitor none \
++  -serial none \
++  -d in_asm,guest_errors,cpu_reset \
++  -D /c/LPC1768-Development/lpc1768-test/qemu-run.log
++```
++
++The sample firmware configures GPIO P0.22 as an output, toggles it using FIOSET/FIOCLR, and increments a counter in local SRAM.
++
++## 7. Inspect the execution log
++```bash
++grep -n -E \
++  'CPU Reset|IN: Reset_Handler|guest error|unimplemented' \
++  /c/LPC1768-Development/lpc1768-test/qemu-run.log
++```
++
++Seeing `IN: Reset_Handler` confirms that QEMU's instruction trace records execution of the firmware handler.
++
++An empty error search means only that no matching messages were found. It does not prove that every device behavior is correct.
++
++A timeout exit status of `124` is normally expected if the firmware runs continuously until the timeout expires.
++
++## 8. Inspected firmware layout
++
++- Initial stack pointer: `0x10008000`
++
++- Reset handler address: `0x00000008`
++
++- Reset vector value: `0x00000009` (Thumb bit set)
++
++- Local SRAM counter: `0x10000000`
++
++- GPIO base used by firmware: `0x2009C000`
++
++- FIOSET address: `0x2009C018`
++
++- FIOCLR address: `0x2009C01C`
++
++- Flash region in linker script: base `0x00000000`, size 512 KiB
++
++- Local SRAM region in linker script: base `0x10000000`, size 32 KiB
++
++## 9. Evidence collected
++
++- QEMU built successfully.
++
++- The `lpc1768` machine appeared in machine help.
++
++- The machine started without firmware.
++
++- The sample ELF was accepted and the trace showed `Reset_Handler` instruction blocks.
++
++- A second run also showed `Reset_Handler` execution.
++
++- The selected error search found no matching messages in the inspected log.
++
++## 10. Remaining verification
++
++- Repeat a complete build-and-run cycle and record the actual result.
++
++- Verify GPIO behavior at the QEMU device or signal level.
++
++- Test memory boundaries and invalid addresses.
++
++- Complete automated tests and review remaining hardware-model limitations.
++
++## 11. Reproducibility record
++
++For each verification run, record:
++
++- Git commit and `git status --short`
++
++- Build command and complete result
++
++- QEMU command and exit status
++
++- Firmware ELF path
++
++- Relevant log output
++
++- Errors, warnings, and known limitations
++
++
++## 12. Verification Update — 2026-11-15
++
++- Confirmed that the sample firmware ELF exists (6.4 KB).
++- Confirmed that the QEMU execution log exists.
++- The execution log contains repeated `IN: Reset_Handler` entries.
++- No `guest error` or `unimplemented` entries were found in the last 10 matching log lines.
++- Firmware startup execution is confirmed by the available trace.
++- A fresh complete build-and-run cycle has not been independently confirmed.
++- GPIO signal-level behavior and memory-boundary behavior still require separate verification.
+diff --git a/hw/arm/Kconfig b/hw/arm/Kconfig
+index 6f5b2ad..87bcf66 100644
+--- a/hw/arm/Kconfig
++++ b/hw/arm/Kconfig
+@@ -1,729 +1,736 @@
+-config ARM_VIRT
+-    bool
+-    default y
+-    depends on ARM
+-    depends on TCG || KVM || HVF
+-    imply PCI_DEVICES
+-    imply TEST_DEVICES
+-    imply TPM_TIS_SYSBUS
+-    imply TPM_TIS_I2C
+-    imply NVDIMM
+-    imply IOMMUFD
+-    select ARM_GIC
+-    select ARM_GICV5 if TCG
+-    select ACPI
+-    select ARM_SMMUV3
+-    select GPIO_KEY
+-    select DEVICE_TREE
+-    select FW_CFG_DMA
+-    select PCI_EXPRESS_GENERIC_BRIDGE
+-    select PFLASH_CFI01
+-    select PL011 # UART
+-    select PL031 # RTC
+-    select PL061 # GPIO
+-    select GPIO_PWR
+-    select PLATFORM_BUS
+-    select SMBIOS
+-    select VIRTIO_MMIO
+-    select ACPI_PCI
+-    select MEM_DEVICE
+-    select DIMM
+-    select ACPI_HW_REDUCED
+-    select ACPI_APEI
+-    select ACPI_VIOT
+-    select ACPI_PCIHP
+-    select ACPI_PCI_BRIDGE
+-    select VIRTIO_MEM_SUPPORTED
+-    select ACPI_CXL
+-    select ACPI_HMAT
+-    select WDT_SBSA
+-
+-config CUBIEBOARD
+-    bool
+-    default y
+-    depends on TCG && ARM
+-    select ALLWINNER_A10
+-
+-config DIGIC
+-    bool
+-    default y
+-    depends on TCG && ARM
+-    select PTIMER
+-    select PFLASH_CFI02
+-
+-config EXYNOS4
+-    bool
+-    default y
+-    depends on TCG && ARM
+-    imply I2C_DEVICES
+-    select A9MPCORE
+-    select I2C
+-    select LAN9118
+-    select PL310 # cache controller
+-    select PTIMER
+-    select SDHCI
+-    select USB_EHCI_SYSBUS
+-    select OR_IRQ
+-
+-config INTEGRATOR
+-    bool
+-    default y
+-    depends on TCG && ARM
+-    select ARM_TIMER
+-    select INTEGRATOR_DEBUG
+-    select PL011 # UART
+-    select PL031 # RTC
+-    select PL041 # audio
+-    select PL050 # keyboard/mouse
+-    select PL110 # pl111 LCD controller
+-    select PL181 # display
+-    select SMC91C111
+-
+-config MAX78000FTHR
+-    bool
+-    default y
+-    depends on TCG && ARM
+-    select MAX78000_SOC
+-
+-config MPS3R
+-    bool
+-    default y
+-    depends on TCG && ARM
+-
+-config MUSCA
+-    bool
+-    default y
+-    depends on TCG && ARM
+-    select ARMSSE
+-    select PL011 # UART
+-    select PL031
+-    select SPLIT_IRQ
+-    select UNIMP
+-
+-config MARVELL_88W8618
+-    bool
+-
+-config MUSICPAL
+-    bool
+-    default y
+-    depends on TCG && ARM
+-    select OR_IRQ
+-    select BITBANG_I2C
+-    select MARVELL_88W8618
+-    select PTIMER
+-    select PFLASH_CFI02
+-    select SERIAL_MM
+-    select WM8750
+-
+-config NETDUINO2
+-    bool
+-    default y
+-    depends on TCG && ARM
+-    select STM32F205_SOC
+-
+-config NETDUINOPLUS2
+-    bool
+-    default y
+-    depends on TCG && ARM
+-    select STM32F405_SOC
+-
+-config OLIMEX_STM32_H405
+-    bool
+-    default y
+-    depends on TCG && ARM
+-    select STM32F405_SOC
+-
+-config OMAP
+-    bool
+-    select FRAMEBUFFER
+-    select I2C
+-    select PFLASH_CFI01
+-    select SD
+-    select SERIAL_MM
+-
+-config REALVIEW
+-    bool
+-    default y
+-    depends on TCG && ARM
+-    imply PCI_DEVICES
+-    imply PCI_TESTDEV
+-    imply I2C_DEVICES
+-    select SMC91C111
+-    select LAN9118
+-    select A9MPCORE
+-    select A15MPCORE
+-    select ARM11MPCORE
+-    select ARM_TIMER
+-    select VERSATILE_PCI
+-    select WM8750 # audio codec
+-    select LSI_SCSI_PCI
+-    select PCI
+-    select PL011 # UART
+-    select PL031  # RTC
+-    select PL041  # audio codec
+-    select PL050  # keyboard/mouse
+-    select PL061  # GPIO
+-    select PL080  # DMA controller
+-    select PL110
+-    select PL181  # display
+-    select PL310  # cache controller
+-    select ARM_SBCON_I2C
+-    select DS1338 # I2C RTC+NVRAM
+-    select USB_OHCI_SYSBUS
+-
+-config SBSA_REF
+-    bool
+-    default y
+-    depends on TCG && AARCH64
+-    imply PCI_DEVICES
+-    select DEVICE_TREE
+-    select AHCI_SYSBUS
+-    select ARM_SMMUV3
+-    select GPIO_KEY
+-    select PCI_EXPRESS
+-    select PCI_EXPRESS_GENERIC_BRIDGE
+-    select PFLASH_CFI01
+-    select PL011 # UART
+-    select PL031 # RTC
+-    select PL061 # GPIO
+-    select USB_XHCI_SYSBUS
+-    select WDT_SBSA
+-    select BOCHS_DISPLAY
+-    select IDE_BUS
+-    select IDE_DEV
+-
+-config SABRELITE
+-    bool
+-    default y
+-    depends on TCG && ARM
+-    select FSL_IMX6
+-    select SSI_M25P80
+-
+-config STELLARIS
+-    bool
+-    default y
+-    depends on TCG && ARM
+-    imply I2C_DEVICES
+-    select ARM_V7M
+-    select CMSDK_APB_WATCHDOG
+-    select I2C
+-    select PL011 # UART
+-    select PL022 # SPI
+-    select PL061 # GPIO
+-    select SSD0303 # OLED display
+-    select SSD0323 # OLED display
+-    select SSI_SD
+-    select STELLARIS_GAMEPAD
+-    select STELLARIS_ENET # ethernet
+-    select STELLARIS_GPTM # general purpose timer module
+-    select UNIMP
+-
+-config STM32VLDISCOVERY
+-    bool
+-    default y
+-    depends on TCG && ARM
+-    select STM32F100_SOC
+-
+-config STRONGARM
+-    bool
+-    select PXA2XX_TIMER
+-    select SSI
+-
+-config COLLIE
+-    bool
+-    default y
+-    depends on TCG && ARM
+-    select PFLASH_CFI01
+-    select ZAURUS_SCOOP
+-    select STRONGARM
+-
+-config SX1
+-    bool
+-    default y
+-    depends on TCG && ARM
+-    select OMAP
+-
+-config VERSATILE
+-    bool
+-    default y
+-    depends on TCG && ARM
+-    select ARM_TIMER # sp804
+-    select PFLASH_CFI01
+-    select LSI_SCSI_PCI
+-    select PL050  # keyboard/mouse
+-    select PL080  # DMA controller
+-    select PL190  # Vector PIC
+-    select REALVIEW
+-    select USB_OHCI_SYSBUS
+-
+-config VEXPRESS
+-    bool
+-    default y
+-    depends on TCG && ARM
+-    select DEVICE_TREE
+-    select A9MPCORE
+-    select A15MPCORE
+-    select ARM_MPTIMER
+-    select ARM_TIMER # sp804
+-    select LAN9118
+-    select PFLASH_CFI01
+-    select PL011 # UART
+-    select PL041 # audio codec
+-    select PL181  # display
+-    select REALVIEW
+-    select SII9022
+-    select VIRTIO_MMIO
+-
+-config ZYNQ
+-    bool
+-    default y
+-    depends on TCG && ARM
+-    select A9MPCORE
+-    select CADENCE # UART
+-    select PFLASH_CFI02
+-    select PL310 # cache controller
+-    select PL330
+-    select SDHCI
+-    select SSI_M25P80
+-    select USB_CHIPIDEA
+-    select XILINX # UART
+-    select XILINX_AXI
+-    select XILINX_SPI
+-    select XILINX_SPIPS
+-    select XLNX_ZYNQ_DDRC
+-    select ZYNQ_DEVCFG
+-
+-config ARM_V7M
+-    bool
+-    # currently v7M must be included in a TCG build due to translate.c
+-    default y
+-    depends on TCG && ARM
+-    select PTIMER
+-
+-config ALLWINNER_A10
+-    bool
+-    select AHCI_SYSBUS
+-    select ALLWINNER_A10_PIT
+-    select ALLWINNER_A10_PIC
+-    select ALLWINNER_A10_CCM
+-    select ALLWINNER_A10_DRAMC
+-    select ALLWINNER_WDT
+-    select ALLWINNER_EMAC
+-    select ALLWINNER_I2C
+-    select ALLWINNER_A10_SPI
+-    select AXP2XX_PMU
+-    select SERIAL_MM
+-    select UNIMP
+-    select USB_OHCI_SYSBUS
+-
+-config ALLWINNER_H3
+-    bool
+-    default y
+-    depends on TCG && ARM
+-    select ALLWINNER_A10_PIT
+-    select ALLWINNER_SUN8I_EMAC
+-    select ALLWINNER_I2C
+-    select ALLWINNER_WDT
+-    select SERIAL_MM
+-    select ARM_TIMER
+-    select ARM_GIC
+-    select UNIMP
+-    select USB_OHCI_SYSBUS
+-    select USB_EHCI_SYSBUS
+-    select SD
+-
+-config ALLWINNER_R40
+-    bool
+-    default y if TCG && ARM
+-    select AHCI_SYSBUS
+-    select ALLWINNER_SRAMC
+-    select ALLWINNER_A10_PIT
+-    select ALLWINNER_WDT
+-    select AXP2XX_PMU
+-    select SERIAL_MM
+-    select ARM_TIMER
+-    select ARM_GIC
+-    select UNIMP
+-    select USB_OHCI_SYSBUS
+-    select USB_EHCI_SYSBUS
+-    select SD
+-
+-config MAX78000_SOC
+-    bool
+-    select ARM_V7M
+-    select MAX78000_ICC
+-    select MAX78000_UART
+-    select MAX78000_GCR
+-    select MAX78000_TRNG
+-    select MAX78000_AES
+-
+-config RASPI
+-    bool
+-    default y
+-    depends on TCG && ARM
+-    select FRAMEBUFFER
+-    select PL011 # UART
+-    select SDHCI
+-    select USB_DWC2
+-    select BCM2835_SPI
+-    select BCM2835_I2C
+-
+-config STM32F100_SOC
+-    bool
+-    select ARM_V7M
+-    select STM32F2XX_USART
+-    select STM32F2XX_SPI
+-
+-config STM32F205_SOC
+-    bool
+-    select ARM_V7M
+-    select OR_IRQ
+-    select STM32F2XX_TIMER
+-    select STM32F2XX_USART
+-    select STM32F2XX_SYSCFG
+-    select STM32F2XX_ADC
+-    select STM32F2XX_SPI
+-
+-config STM32F405_SOC
+-    bool
+-    select ARM_V7M
+-    select OR_IRQ
+-    select STM32_RCC
+-    select STM32F2XX_ADC
+-    select STM32F2XX_SPI
+-    select STM32F2XX_TIMER
+-    select STM32F2XX_USART
+-    select STM32F4XX_SYSCFG
+-    select STM32F4XX_EXTI
+-    select UNIMP
+-
+-config B_L475E_IOT01A
+-    bool
+-    default y
+-    depends on TCG && ARM
+-    select STM32L4X5_SOC
+-    imply DM163
+-
+-config STM32L4X5_SOC
+-    bool
+-    select ARM_V7M
+-    select OR_IRQ
+-    select STM32L4X5_EXTI
+-    select STM32L4X5_SYSCFG
+-    select STM32L4X5_RCC
+-    select STM32L4X5_GPIO
+-    select STM32L4X5_USART
+-
+-config XLNX_ZYNQMP_ARM
+-    bool
+-    default y if PIXMAN
+-    depends on TCG && AARCH64
+-    select AHCI_SYSBUS
+-    select ARM_GIC
+-    select CADENCE
+-    select CPU_CLUSTER
+-    select DDC
+-    select DPCD
+-    select DEVICE_TREE
+-    select SDHCI
+-    select SSI
+-    select SSI_M25P80
+-    select XILINX_AXI
+-    select XILINX_SPIPS
+-    select XLNX_CSU_DMA
+-    select XLNX_DISPLAYPORT
+-    select XLNX_ZYNQMP
+-    select XLNX_ZDMA
+-    select USB_DWC3
+-
+-config XLNX_VERSAL
+-    bool
+-    default y
+-    depends on TCG && AARCH64
+-    select ARM_GIC
+-    select CPU_CLUSTER
+-    select DEVICE_TREE
+-    select PL011 # UART
+-    select CADENCE
+-    select VIRTIO_MMIO
+-    select UNIMP
+-    select XLNX_ZDMA
+-    select XLNX_ZYNQMP
+-    select OR_IRQ
+-    select XLNX_BBRAM
+-    select XLNX_EFUSE_VERSAL
+-    select XLNX_USB_SUBSYS
+-    select XLNX_VERSAL_TRNG
+-    select XLNX_CSU_DMA
+-
+-config NPCM7XX
+-    bool
+-    default y
+-    depends on TCG && ARM
+-    select A9MPCORE
+-    select ADM1266
+-    select ADM1272
+-    select ARM_GIC
+-    select SMBUS
+-    select AT24C  # EEPROM
+-    select MAX34451
+-    select ISL_PMBUS_VR
+-    select PL310  # cache controller
+-    select PMBUS
+-    select SERIAL_MM
+-    select SSI
+-    select UNIMP
+-    select PCA954X
+-    select USB_OHCI_SYSBUS
+-
+-config NPCM8XX
+-    bool
+-    default y
+-    depends on TCG && AARCH64
+-    select ARM_GIC
+-    select SMBUS
+-    select PL310  # cache controller
+-    select NPCM7XX
+-    select SERIAL_MM
+-    select SSI
+-    select UNIMP
+-
+-
+-config FSL_IMX25
+-    bool
+-    default y
+-    depends on TCG && ARM
+-    imply I2C_DEVICES
+-    select IMX
+-    select IMX_FEC
+-    select IMX_I2C
+-    select USB_CHIPIDEA
+-    select WDT_IMX2
+-    select SDHCI
+-
+-config FSL_IMX31
+-    bool
+-    default y
+-    depends on TCG && ARM
+-    imply I2C_DEVICES
+-    select SERIAL_MM
+-    select IMX
+-    select IMX_I2C
+-    select WDT_IMX2
+-    select LAN9118
+-
+-config FSL_IMX6
+-    bool
+-    imply PCIE_DEVICES
+-    imply I2C_DEVICES
+-    select A9MPCORE
+-    select IMX
+-    select IMX_FEC
+-    select IMX_I2C
+-    select IMX_USBPHY
+-    select CAN_FLEXCAN
+-    select WDT_IMX2
+-    select PL310  # cache controller
+-    select PCI_EXPRESS_DESIGNWARE
+-    select SDHCI
+-    select USB_CHIPIDEA
+-    select OR_IRQ
+-
+-config ASPEED_SOC
+-    bool
+-    default y
+-    depends on TCG && ARM
+-    imply PCI_DEVICES
+-    select DS1338
+-    select FTGMAC100
+-    select I2C
+-    select I3C
+-    select DW_I3C
+-    select I3C_DEVICES
+-    select DPS310
+-    select PCA9552
+-    select PCA9554
+-    select SERIAL_MM
+-    select SMBUS_EEPROM
+-    select PCA954X
+-    select SSI
+-    select SSI_M25P80
+-    select TMP105
+-    select TMP421
+-    select EMC141X
+-    select OR_IRQ
+-    select UNIMP
+-    select LED
+-    select PMBUS
+-    select MAX31785
+-    select FSI_APB2OPB_ASPEED
+-    select AT24C
+-    select PCI_EXPRESS_ASPEED
+-    select USB_EHCI_SYSBUS
+-    select SDHCI
+-
+-config MPS2
+-    bool
+-    default y
+-    depends on TCG && ARM
+-    imply I2C_DEVICES
+-    select ARMSSE
+-    select LAN9118
+-    select MPS2_FPGAIO
+-    select MPS2_SCC
+-    select OR_IRQ
+-    select PL022    # SPI
+-    select PL080    # DMA controller
+-    select SPLIT_IRQ
+-    select UNIMP
+-    select CMSDK_APB_WATCHDOG
+-    select ARM_SBCON_I2C
+-
+-config FSL_IMX7
+-    bool
+-    default y
+-    depends on TCG && ARM
+-    imply PCI_DEVICES
+-    imply TEST_DEVICES
+-    imply I2C_DEVICES
+-    select A15MPCORE
+-    select PCI
+-    select IMX
+-    select IMX_FEC
+-    select IMX_I2C
+-    select WDT_IMX2
+-    select PCI_EXPRESS_DESIGNWARE
+-    select SDHCI
+-    select OR_IRQ
+-    select UNIMP
+-    select USB_CHIPIDEA
+-
+-config FSL_IMX8MP
+-    bool
+-    imply I2C_DEVICES
+-    imply PCI_DEVICES
+-    select ARM_GIC
+-    select CAN_FLEXCAN
+-    select FSL_IMX8MP_ANALOG
+-    select FSL_IMX8MP_CCM
+-    select IMX
+-    select IMX_FEC
+-    select IMX_I2C
+-    select OR_IRQ
+-    select PCI_EXPRESS_DESIGNWARE
+-    select PCI_EXPRESS_FSL_IMX8M_PHY
+-    select SDHCI
+-    select UNIMP
+-    select USB_DWC3
+-    select WDT_IMX2
+-
+-config FSL_IMX8MP_EVK
+-    bool
+-    default y
+-    depends on AARCH64
+-    depends on TCG
+-    select FSL_IMX8MP
+-
+-config FSL_IMX8MM
+-    bool
+-    imply PCI_DEVICES
+-    imply I2C_DEVICES
+-    select ARM_GIC
+-    select FSL_IMX8MP_ANALOG
+-    select FSL_IMX8MP_CCM
+-    select IMX
+-    select IMX_FEC
+-    select IMX_I2C
+-    select OR_IRQ
+-    select SDHCI
+-    select PCI_EXPRESS_DESIGNWARE
+-    select PCI_EXPRESS_FSL_IMX8M_PHY
+-    select USB_DWC3
+-    select WDT_IMX2
+-
+-config FSL_IMX8MM_EVK
+-    bool
+-    default y
+-    depends on AARCH64
+-    depends on TCG
+-    select FSL_IMX8MM
+-
+-config TEGRA241_CMDQV
+-    bool
+-    depends on ARM_SMMUV3_ACCEL
+-
+-config ARM_SMMUV3_ACCEL
+-    bool
+-    depends on ARM_SMMUV3
+-
+-config ARM_SMMUV3
+-    bool
+-    select ARM_SMMUV3_ACCEL if IOMMUFD
+-    imply TEGRA241_CMDQV
+-
+-config FSL_IMX6UL
+-    bool
+-    default y
+-    depends on TCG && ARM
+-    imply I2C_DEVICES
+-    select A15MPCORE
+-    select IMX
+-    select IMX6UL_LCDIF
+-    select IMX_FEC
+-    select IMX_I2C
+-    select IMX_USBPHY
+-    select WDT_IMX2
+-    select SDHCI
+-    select USB_CHIPIDEA
+-    select UNIMP
+-
+-config MICROBIT
+-    bool
+-    default y
+-    depends on TCG && ARM
+-    select NRF51_SOC
+-
+-config NRF51_SOC
+-    bool
+-    imply I2C_DEVICES
+-    select I2C
+-    select ARM_V7M
+-    select UNIMP
+-
+-config EMCRAFT_SF2
+-    bool
+-    default y
+-    depends on TCG && ARM
+-    select MSF2
+-    select SSI_M25P80
+-
+-config MSF2
+-    bool
+-    select ARM_V7M
+-    select PTIMER
+-    select SERIAL_MM
+-    select SSI
+-    select UNIMP
+-
+-config ARMSSE
+-    bool
+-    select ARM_V7M
+-    select ARMSSE_CPU_PWRCTRL
+-    select ARMSSE_CPUID
+-    select ARMSSE_MHU
+-    select CMSDK_APB_TIMER
+-    select CMSDK_APB_DUALTIMER
+-    select CMSDK_APB_UART
+-    select CMSDK_APB_WATCHDOG
+-    select CPU_CLUSTER
+-    select IOTKIT_SECCTL
+-    select IOTKIT_SYSCTL
+-    select IOTKIT_SYSINFO
+-    select OR_IRQ
+-    select SPLIT_IRQ
+-    select TZ_MPC
+-    select TZ_MSC
+-    select TZ_PPC
+-    select UNIMP
+-    select SSE_COUNTER
+-    select SSE_TIMER
++config ARM_VIRT
++    bool
++    default y
++    depends on ARM
++    depends on TCG || KVM || HVF
++    imply PCI_DEVICES
++    imply TEST_DEVICES
++    imply TPM_TIS_SYSBUS
++    imply TPM_TIS_I2C
++    imply NVDIMM
++    imply IOMMUFD
++    select ARM_GIC
++    select ARM_GICV5 if TCG
++    select ACPI
++    select ARM_SMMUV3
++    select GPIO_KEY
++    select DEVICE_TREE
++    select FW_CFG_DMA
++    select PCI_EXPRESS_GENERIC_BRIDGE
++    select PFLASH_CFI01
++    select PL011 # UART
++    select PL031 # RTC
++    select PL061 # GPIO
++    select GPIO_PWR
++    select PLATFORM_BUS
++    select SMBIOS
++    select VIRTIO_MMIO
++    select ACPI_PCI
++    select MEM_DEVICE
++    select DIMM
++    select ACPI_HW_REDUCED
++    select ACPI_APEI
++    select ACPI_VIOT
++    select ACPI_PCIHP
++    select ACPI_PCI_BRIDGE
++    select VIRTIO_MEM_SUPPORTED
++    select ACPI_CXL
++    select ACPI_HMAT
++    select WDT_SBSA
++
++config CUBIEBOARD
++    bool
++    default y
++    depends on TCG && ARM
++    select ALLWINNER_A10
++
++config DIGIC
++    bool
++    default y
++    depends on TCG && ARM
++    select PTIMER
++    select PFLASH_CFI02
++
++config EXYNOS4
++    bool
++    default y
++    depends on TCG && ARM
++    imply I2C_DEVICES
++    select A9MPCORE
++    select I2C
++    select LAN9118
++    select PL310 # cache controller
++    select PTIMER
++    select SDHCI
++    select USB_EHCI_SYSBUS
++    select OR_IRQ
++
++config INTEGRATOR
++    bool
++    default y
++    depends on TCG && ARM
++    select ARM_TIMER
++    select INTEGRATOR_DEBUG
++    select PL011 # UART
++    select PL031 # RTC
++    select PL041 # audio
++    select PL050 # keyboard/mouse
++    select PL110 # pl111 LCD controller
++    select PL181 # display
++    select SMC91C111
++
++config MAX78000FTHR
++    bool
++    default y
++    depends on TCG && ARM
++    select MAX78000_SOC
++
++config MPS3R
++    bool
++    default y
++    depends on TCG && ARM
++
++config MUSCA
++    bool
++    default y
++    depends on TCG && ARM
++    select ARMSSE
++    select PL011 # UART
++    select PL031
++    select SPLIT_IRQ
++    select UNIMP
++
++config MARVELL_88W8618
++    bool
++
++config MUSICPAL
++    bool
++    default y
++    depends on TCG && ARM
++    select OR_IRQ
++    select BITBANG_I2C
++    select MARVELL_88W8618
++    select PTIMER
++    select PFLASH_CFI02
++    select SERIAL_MM
++    select WM8750
++
++config NETDUINO2
++    bool
++    default y
++    depends on TCG && ARM
++    select STM32F205_SOC
++
++config LPC1768
++    bool
++    default y
++    depends on TCG && ARM
++    select LPC1768_GPIO
++    select LPC1768_UART
++
++config NETDUINOPLUS2
++    bool
++    default y
++    depends on TCG && ARM
++    select STM32F405_SOC
++
++config OLIMEX_STM32_H405
++    bool
++    default y
++    depends on TCG && ARM
++    select STM32F405_SOC
++
++config OMAP
++    bool
++    select FRAMEBUFFER
++    select I2C
++    select PFLASH_CFI01
++    select SD
++    select SERIAL_MM
++
++config REALVIEW
++    bool
++    default y
++    depends on TCG && ARM
++    imply PCI_DEVICES
++    imply PCI_TESTDEV
++    imply I2C_DEVICES
++    select SMC91C111
++    select LAN9118
++    select A9MPCORE
++    select A15MPCORE
++    select ARM11MPCORE
++    select ARM_TIMER
++    select VERSATILE_PCI
++    select WM8750 # audio codec
++    select LSI_SCSI_PCI
++    select PCI
++    select PL011 # UART
++    select PL031  # RTC
++    select PL041  # audio codec
++    select PL050  # keyboard/mouse
++    select PL061  # GPIO
++    select PL080  # DMA controller
++    select PL110
++    select PL181  # display
++    select PL310  # cache controller
++    select ARM_SBCON_I2C
++    select DS1338 # I2C RTC+NVRAM
++    select USB_OHCI_SYSBUS
++
++config SBSA_REF
++    bool
++    default y
++    depends on TCG && AARCH64
++    imply PCI_DEVICES
++    select DEVICE_TREE
++    select AHCI_SYSBUS
++    select ARM_SMMUV3
++    select GPIO_KEY
++    select PCI_EXPRESS
++    select PCI_EXPRESS_GENERIC_BRIDGE
++    select PFLASH_CFI01
++    select PL011 # UART
++    select PL031 # RTC
++    select PL061 # GPIO
++    select USB_XHCI_SYSBUS
++    select WDT_SBSA
++    select BOCHS_DISPLAY
++    select IDE_BUS
++    select IDE_DEV
++
++config SABRELITE
++    bool
++    default y
++    depends on TCG && ARM
++    select FSL_IMX6
++    select SSI_M25P80
++
++config STELLARIS
++    bool
++    default y
++    depends on TCG && ARM
++    imply I2C_DEVICES
++    select ARM_V7M
++    select CMSDK_APB_WATCHDOG
++    select I2C
++    select PL011 # UART
++    select PL022 # SPI
++    select PL061 # GPIO
++    select SSD0303 # OLED display
++    select SSD0323 # OLED display
++    select SSI_SD
++    select STELLARIS_GAMEPAD
++    select STELLARIS_ENET # ethernet
++    select STELLARIS_GPTM # general purpose timer module
++    select UNIMP
++
++config STM32VLDISCOVERY
++    bool
++    default y
++    depends on TCG && ARM
++    select STM32F100_SOC
++
++config STRONGARM
++    bool
++    select PXA2XX_TIMER
++    select SSI
++
++config COLLIE
++    bool
++    default y
++    depends on TCG && ARM
++    select PFLASH_CFI01
++    select ZAURUS_SCOOP
++    select STRONGARM
++
++config SX1
++    bool
++    default y
++    depends on TCG && ARM
++    select OMAP
++
++config VERSATILE
++    bool
++    default y
++    depends on TCG && ARM
++    select ARM_TIMER # sp804
++    select PFLASH_CFI01
++    select LSI_SCSI_PCI
++    select PL050  # keyboard/mouse
++    select PL080  # DMA controller
++    select PL190  # Vector PIC
++    select REALVIEW
++    select USB_OHCI_SYSBUS
++
++config VEXPRESS
++    bool
++    default y
++    depends on TCG && ARM
++    select DEVICE_TREE
++    select A9MPCORE
++    select A15MPCORE
++    select ARM_MPTIMER
++    select ARM_TIMER # sp804
++    select LAN9118
++    select PFLASH_CFI01
++    select PL011 # UART
++    select PL041 # audio codec
++    select PL181  # display
++    select REALVIEW
++    select SII9022
++    select VIRTIO_MMIO
++
++config ZYNQ
++    bool
++    default y
++    depends on TCG && ARM
++    select A9MPCORE
++    select CADENCE # UART
++    select PFLASH_CFI02
++    select PL310 # cache controller
++    select PL330
++    select SDHCI
++    select SSI_M25P80
++    select USB_CHIPIDEA
++    select XILINX # UART
++    select XILINX_AXI
++    select XILINX_SPI
++    select XILINX_SPIPS
++    select XLNX_ZYNQ_DDRC
++    select ZYNQ_DEVCFG
++
++config ARM_V7M
++    bool
++    # currently v7M must be included in a TCG build due to translate.c
++    default y
++    depends on TCG && ARM
++    select PTIMER
++
++config ALLWINNER_A10
++    bool
++    select AHCI_SYSBUS
++    select ALLWINNER_A10_PIT
++    select ALLWINNER_A10_PIC
++    select ALLWINNER_A10_CCM
++    select ALLWINNER_A10_DRAMC
++    select ALLWINNER_WDT
++    select ALLWINNER_EMAC
++    select ALLWINNER_I2C
++    select ALLWINNER_A10_SPI
++    select AXP2XX_PMU
++    select SERIAL_MM
++    select UNIMP
++    select USB_OHCI_SYSBUS
++
++config ALLWINNER_H3
++    bool
++    default y
++    depends on TCG && ARM
++    select ALLWINNER_A10_PIT
++    select ALLWINNER_SUN8I_EMAC
++    select ALLWINNER_I2C
++    select ALLWINNER_WDT
++    select SERIAL_MM
++    select ARM_TIMER
++    select ARM_GIC
++    select UNIMP
++    select USB_OHCI_SYSBUS
++    select USB_EHCI_SYSBUS
++    select SD
++
++config ALLWINNER_R40
++    bool
++    default y if TCG && ARM
++    select AHCI_SYSBUS
++    select ALLWINNER_SRAMC
++    select ALLWINNER_A10_PIT
++    select ALLWINNER_WDT
++    select AXP2XX_PMU
++    select SERIAL_MM
++    select ARM_TIMER
++    select ARM_GIC
++    select UNIMP
++    select USB_OHCI_SYSBUS
++    select USB_EHCI_SYSBUS
++    select SD
++
++config MAX78000_SOC
++    bool
++    select ARM_V7M
++    select MAX78000_ICC
++    select MAX78000_UART
++    select MAX78000_GCR
++    select MAX78000_TRNG
++    select MAX78000_AES
++
++config RASPI
++    bool
++    default y
++    depends on TCG && ARM
++    select FRAMEBUFFER
++    select PL011 # UART
++    select SDHCI
++    select USB_DWC2
++    select BCM2835_SPI
++    select BCM2835_I2C
++
++config STM32F100_SOC
++    bool
++    select ARM_V7M
++    select STM32F2XX_USART
++    select STM32F2XX_SPI
++
++config STM32F205_SOC
++    bool
++    select ARM_V7M
++    select OR_IRQ
++    select STM32F2XX_TIMER
++    select STM32F2XX_USART
++    select STM32F2XX_SYSCFG
++    select STM32F2XX_ADC
++    select STM32F2XX_SPI
++
++config STM32F405_SOC
++    bool
++    select ARM_V7M
++    select OR_IRQ
++    select STM32_RCC
++    select STM32F2XX_ADC
++    select STM32F2XX_SPI
++    select STM32F2XX_TIMER
++    select STM32F2XX_USART
++    select STM32F4XX_SYSCFG
++    select STM32F4XX_EXTI
++    select UNIMP
++
++config B_L475E_IOT01A
++    bool
++    default y
++    depends on TCG && ARM
++    select STM32L4X5_SOC
++    imply DM163
++
++config STM32L4X5_SOC
++    bool
++    select ARM_V7M
++    select OR_IRQ
++    select STM32L4X5_EXTI
++    select STM32L4X5_SYSCFG
++    select STM32L4X5_RCC
++    select STM32L4X5_GPIO
++    select STM32L4X5_USART
++
++config XLNX_ZYNQMP_ARM
++    bool
++    default y if PIXMAN
++    depends on TCG && AARCH64
++    select AHCI_SYSBUS
++    select ARM_GIC
++    select CADENCE
++    select CPU_CLUSTER
++    select DDC
++    select DPCD
++    select DEVICE_TREE
++    select SDHCI
++    select SSI
++    select SSI_M25P80
++    select XILINX_AXI
++    select XILINX_SPIPS
++    select XLNX_CSU_DMA
++    select XLNX_DISPLAYPORT
++    select XLNX_ZYNQMP
++    select XLNX_ZDMA
++    select USB_DWC3
++
++config XLNX_VERSAL
++    bool
++    default y
++    depends on TCG && AARCH64
++    select ARM_GIC
++    select CPU_CLUSTER
++    select DEVICE_TREE
++    select PL011 # UART
++    select CADENCE
++    select VIRTIO_MMIO
++    select UNIMP
++    select XLNX_ZDMA
++    select XLNX_ZYNQMP
++    select OR_IRQ
++    select XLNX_BBRAM
++    select XLNX_EFUSE_VERSAL
++    select XLNX_USB_SUBSYS
++    select XLNX_VERSAL_TRNG
++    select XLNX_CSU_DMA
++
++config NPCM7XX
++    bool
++    default y
++    depends on TCG && ARM
++    select A9MPCORE
++    select ADM1266
++    select ADM1272
++    select ARM_GIC
++    select SMBUS
++    select AT24C  # EEPROM
++    select MAX34451
++    select ISL_PMBUS_VR
++    select PL310  # cache controller
++    select PMBUS
++    select SERIAL_MM
++    select SSI
++    select UNIMP
++    select PCA954X
++    select USB_OHCI_SYSBUS
++
++config NPCM8XX
++    bool
++    default y
++    depends on TCG && AARCH64
++    select ARM_GIC
++    select SMBUS
++    select PL310  # cache controller
++    select NPCM7XX
++    select SERIAL_MM
++    select SSI
++    select UNIMP
++
++
++config FSL_IMX25
++    bool
++    default y
++    depends on TCG && ARM
++    imply I2C_DEVICES
++    select IMX
++    select IMX_FEC
++    select IMX_I2C
++    select USB_CHIPIDEA
++    select WDT_IMX2
++    select SDHCI
++
++config FSL_IMX31
++    bool
++    default y
++    depends on TCG && ARM
++    imply I2C_DEVICES
++    select SERIAL_MM
++    select IMX
++    select IMX_I2C
++    select WDT_IMX2
++    select LAN9118
++
++config FSL_IMX6
++    bool
++    imply PCIE_DEVICES
++    imply I2C_DEVICES
++    select A9MPCORE
++    select IMX
++    select IMX_FEC
++    select IMX_I2C
++    select IMX_USBPHY
++    select CAN_FLEXCAN
++    select WDT_IMX2
++    select PL310  # cache controller
++    select PCI_EXPRESS_DESIGNWARE
++    select SDHCI
++    select USB_CHIPIDEA
++    select OR_IRQ
++
++config ASPEED_SOC
++    bool
++    default y
++    depends on TCG && ARM
++    imply PCI_DEVICES
++    select DS1338
++    select FTGMAC100
++    select I2C
++    select I3C
++    select DW_I3C
++    select I3C_DEVICES
++    select DPS310
++    select PCA9552
++    select PCA9554
++    select SERIAL_MM
++    select SMBUS_EEPROM
++    select PCA954X
++    select SSI
++    select SSI_M25P80
++    select TMP105
++    select TMP421
++    select EMC141X
++    select OR_IRQ
++    select UNIMP
++    select LED
++    select PMBUS
++    select MAX31785
++    select FSI_APB2OPB_ASPEED
++    select AT24C
++    select PCI_EXPRESS_ASPEED
++    select USB_EHCI_SYSBUS
++    select SDHCI
++
++config MPS2
++    bool
++    default y
++    depends on TCG && ARM
++    imply I2C_DEVICES
++    select ARMSSE
++    select LAN9118
++    select MPS2_FPGAIO
++    select MPS2_SCC
++    select OR_IRQ
++    select PL022    # SPI
++    select PL080    # DMA controller
++    select SPLIT_IRQ
++    select UNIMP
++    select CMSDK_APB_WATCHDOG
++    select ARM_SBCON_I2C
++
++config FSL_IMX7
++    bool
++    default y
++    depends on TCG && ARM
++    imply PCI_DEVICES
++    imply TEST_DEVICES
++    imply I2C_DEVICES
++    select A15MPCORE
++    select PCI
++    select IMX
++    select IMX_FEC
++    select IMX_I2C
++    select WDT_IMX2
++    select PCI_EXPRESS_DESIGNWARE
++    select SDHCI
++    select OR_IRQ
++    select UNIMP
++    select USB_CHIPIDEA
++
++config FSL_IMX8MP
++    bool
++    imply I2C_DEVICES
++    imply PCI_DEVICES
++    select ARM_GIC
++    select CAN_FLEXCAN
++    select FSL_IMX8MP_ANALOG
++    select FSL_IMX8MP_CCM
++    select IMX
++    select IMX_FEC
++    select IMX_I2C
++    select OR_IRQ
++    select PCI_EXPRESS_DESIGNWARE
++    select PCI_EXPRESS_FSL_IMX8M_PHY
++    select SDHCI
++    select UNIMP
++    select USB_DWC3
++    select WDT_IMX2
++
++config FSL_IMX8MP_EVK
++    bool
++    default y
++    depends on AARCH64
++    depends on TCG
++    select FSL_IMX8MP
++
++config FSL_IMX8MM
++    bool
++    imply PCI_DEVICES
++    imply I2C_DEVICES
++    select ARM_GIC
++    select FSL_IMX8MP_ANALOG
++    select FSL_IMX8MP_CCM
++    select IMX
++    select IMX_FEC
++    select IMX_I2C
++    select OR_IRQ
++    select SDHCI
++    select PCI_EXPRESS_DESIGNWARE
++    select PCI_EXPRESS_FSL_IMX8M_PHY
++    select USB_DWC3
++    select WDT_IMX2
++
++config FSL_IMX8MM_EVK
++    bool
++    default y
++    depends on AARCH64
++    depends on TCG
++    select FSL_IMX8MM
++
++config TEGRA241_CMDQV
++    bool
++    depends on ARM_SMMUV3_ACCEL
++
++config ARM_SMMUV3_ACCEL
++    bool
++    depends on ARM_SMMUV3
++
++config ARM_SMMUV3
++    bool
++    select ARM_SMMUV3_ACCEL if IOMMUFD
++    imply TEGRA241_CMDQV
++
++config FSL_IMX6UL
++    bool
++    default y
++    depends on TCG && ARM
++    imply I2C_DEVICES
++    select A15MPCORE
++    select IMX
++    select IMX6UL_LCDIF
++    select IMX_FEC
++    select IMX_I2C
++    select IMX_USBPHY
++    select WDT_IMX2
++    select SDHCI
++    select USB_CHIPIDEA
++    select UNIMP
++
++config MICROBIT
++    bool
++    default y
++    depends on TCG && ARM
++    select NRF51_SOC
++
++config NRF51_SOC
++    bool
++    imply I2C_DEVICES
++    select I2C
++    select ARM_V7M
++    select UNIMP
++
++config EMCRAFT_SF2
++    bool
++    default y
++    depends on TCG && ARM
++    select MSF2
++    select SSI_M25P80
++
++config MSF2
++    bool
++    select ARM_V7M
++    select PTIMER
++    select SERIAL_MM
++    select SSI
++    select UNIMP
++
++config ARMSSE
++    bool
++    select ARM_V7M
++    select ARMSSE_CPU_PWRCTRL
++    select ARMSSE_CPUID
++    select ARMSSE_MHU
++    select CMSDK_APB_TIMER
++    select CMSDK_APB_DUALTIMER
++    select CMSDK_APB_UART
++    select CMSDK_APB_WATCHDOG
++    select CPU_CLUSTER
++    select IOTKIT_SECCTL
++    select IOTKIT_SYSCTL
++    select IOTKIT_SYSINFO
++    select OR_IRQ
++    select SPLIT_IRQ
++    select TZ_MPC
++    select TZ_MSC
++    select TZ_PPC
++    select UNIMP
++    select SSE_COUNTER
++    select SSE_TIMER
+diff --git a/hw/arm/lpc1768.c b/hw/arm/lpc1768.c
+new file mode 100644
+index 0000000..df136ef
+--- /dev/null
++++ b/hw/arm/lpc1768.c
+@@ -0,0 +1,201 @@
++
++#include "qemu/osdep.h"
++#include "qapi/error.h"
++#include "system/address-spaces.h"
++#include "system/system.h"
++#include "hw/core/boards.h"
++#include "hw/core/qdev-properties.h"
++#include "hw/core/qdev-clock.h"
++#include "hw/arm/armv7m.h"
++#include "hw/arm/boot.h"
++#include "hw/arm/machines-qom.h"
++#include "hw/gpio/lpc1768_gpio.h"
++#include "hw/char/lpc1768_uart.h"
++
++#define LPC1768_FLASH_SIZE (512 * 1024)
++#define LPC1768_LOCAL_SRAM_SIZE (32 * 1024)
++#define LPC1768_AHB_SRAM_SIZE (16 * 1024)
++#define LPC1768_SYSCLK 100000000ULL
++#define LPC1768_BOOTROM_BASE 0x1FFF0000
++#define LPC1768_BOOTROM_SIZE 0x2000
++#define LPC1768_MEMMAP_BASE  0x400FC040
++#define LPC1768_MEMMAP_MAP   0x1
++
++#define LPC1768_LOCAL_SRAM_BASE 0x10000000
++#define LPC1768_AHB_SRAM0_BASE  0x2007C000
++#define LPC1768_AHB_SRAM1_BASE  0x20080000
++#define LPC1768_GPIO_BASE       0x2009C000
++#define LPC1768_GPIO_IRQ_BASE 0x40028000
++#define LPC1768_UART0_BASE      0x4000C000
++
++/* These regions persist for the lifetime of the QEMU process. */
++static MemoryRegion lpc1768_flash;
++static MemoryRegion lpc1768_local_sram;
++static MemoryRegion lpc1768_ahb_sram0;
++static MemoryRegion lpc1768_ahb_sram1;
++static MemoryRegion lpc1768_bootrom;
++static MemoryRegion lpc1768_bootrom_alias;
++static MemoryRegion lpc1768_memmap;
++static uint32_t lpc1768_memmap_value;
++
++static uint64_t lpc1768_memmap_read(void *opaque, hwaddr addr,
++                                    unsigned size)
++{
++    (void)opaque;
++    (void)addr;
++    (void)size;
++    return lpc1768_memmap_value;
++}
++
++static void lpc1768_memmap_write(void *opaque, hwaddr addr,
++                                 uint64_t value, unsigned size)
++{
++    (void)opaque;
++    (void)addr;
++    (void)size;
++    /* LPC1768 implements only MAP (bit 0); other bits are reserved. */
++    lpc1768_memmap_value = value & LPC1768_MEMMAP_MAP;
++    memory_region_set_enabled(&lpc1768_bootrom_alias,
++                              !(lpc1768_memmap_value & LPC1768_MEMMAP_MAP));
++    
++}
++
++static const MemoryRegionOps lpc1768_memmap_ops = {
++    .read = lpc1768_memmap_read,
++    .write = lpc1768_memmap_write,
++    .endianness = DEVICE_NATIVE_ENDIAN,
++    .impl = {
++        .min_access_size = 4,
++        .max_access_size = 4,
++    },
++    .valid = {
++        .min_access_size = 4,
++        .max_access_size = 4,
++    },
++};
++
++static void lpc1768_init(MachineState *machine)
++{
++    DeviceState *armv7m;
++    DeviceState *gpio;
++    DeviceState *uart0;
++    Clock *sysclk;
++
++    MemoryRegion *system_memory = get_system_memory();
++
++    /* Main clock */
++    sysclk = clock_new(OBJECT(machine), "SYSCLK");
++    clock_set_hz(sysclk, LPC1768_SYSCLK);
++
++    /* Flash is visible at address zero when MEMMAP.MAP = 1. */
++    memory_region_init_rom(&lpc1768_flash, NULL,
++                           "lpc1768.flash",
++                           LPC1768_FLASH_SIZE, &error_fatal);
++    memory_region_add_subregion_overlap(system_memory, 0,
++                                        &lpc1768_flash, 0);
++
++    /*
++     * Placeholder for the 8 KiB LPC1768 Boot ROM. The real NXP ROM image
++     * is not included in QEMU; 0xA5 is a test marker, not ROM firmware.
++     */
++    memory_region_init_rom(&lpc1768_bootrom, NULL,
++                           "lpc1768.bootrom-placeholder",
++                           LPC1768_BOOTROM_SIZE, &error_fatal);
++    memset(memory_region_get_ram_ptr(&lpc1768_bootrom), 0xA5,
++           LPC1768_BOOTROM_SIZE);
++    memory_region_add_subregion(system_memory, LPC1768_BOOTROM_BASE,
++                                &lpc1768_bootrom);
++    memory_region_init_alias(&lpc1768_bootrom_alias, NULL,
++                             "lpc1768.bootrom-alias",
++                             &lpc1768_bootrom, 0, LPC1768_BOOTROM_SIZE);
++    memory_region_add_subregion_overlap(system_memory, 0,
++                                        &lpc1768_bootrom_alias, 1);
++
++    /* MEMMAP register at 0x400FC040. */
++    memory_region_init_io(&lpc1768_memmap, NULL, &lpc1768_memmap_ops, NULL,
++                          "lpc1768.memmap", 4);
++    memory_region_add_subregion(system_memory, LPC1768_MEMMAP_BASE,
++                                &lpc1768_memmap);
++    /* Directly loaded firmware needs Flash mapped at zero to start. */
++    lpc1768_memmap_value = machine->kernel_filename ? LPC1768_MEMMAP_MAP : 0;
++    lpc1768_memmap_write(NULL, 0, lpc1768_memmap_value, 4);
++
++    /* Main SRAM */
++    memory_region_init_ram(&lpc1768_local_sram, NULL,
++                           "lpc1768.local-sram",
++                           LPC1768_LOCAL_SRAM_SIZE, &error_fatal);
++    memory_region_add_subregion(system_memory,
++                                LPC1768_LOCAL_SRAM_BASE,
++                                &lpc1768_local_sram);
++
++    /* AHB SRAM banks */
++    memory_region_init_ram(&lpc1768_ahb_sram0, NULL,
++                           "lpc1768.ahb-sram0",
++                           LPC1768_AHB_SRAM_SIZE, &error_fatal);
++    memory_region_add_subregion(system_memory,
++                                LPC1768_AHB_SRAM0_BASE,
++                                &lpc1768_ahb_sram0);
++
++    memory_region_init_ram(&lpc1768_ahb_sram1, NULL,
++                           "lpc1768.ahb-sram1",
++                           LPC1768_AHB_SRAM_SIZE, &error_fatal);
++    memory_region_add_subregion(system_memory,
++                                LPC1768_AHB_SRAM1_BASE,
++                                &lpc1768_ahb_sram1);
++
++    /* Cortex-M3 and NVIC */
++    armv7m = qdev_new(TYPE_ARMV7M);
++    object_property_add_child(OBJECT(machine), "armv7m",
++                              OBJECT(armv7m));
++
++    qdev_prop_set_uint32(armv7m, "num-irq", 35);
++    qdev_prop_set_uint8(armv7m, "num-prio-bits", 5);
++    qdev_prop_set_string(armv7m, "cpu-type", machine->cpu_type);
++    qdev_prop_set_bit(armv7m, "enable-bitband", true);
++
++    qdev_connect_clock_in(armv7m, "cpuclk", sysclk);
++
++    object_property_set_link(OBJECT(armv7m), "memory",
++                             OBJECT(system_memory), &error_abort);
++
++    sysbus_realize_and_unref(SYS_BUS_DEVICE(armv7m),
++                             &error_fatal);
++
++    /* GPIO peripheral */
++    gpio = qdev_new(TYPE_LPC1768_GPIO);
++    object_property_add_child(OBJECT(machine), "gpio",
++                              OBJECT(gpio));
++    sysbus_realize_and_unref(SYS_BUS_DEVICE(gpio),
++                             &error_fatal);
++    sysbus_mmio_map(SYS_BUS_DEVICE(gpio), 0, LPC1768_GPIO_BASE);
++    sysbus_mmio_map(SYS_BUS_DEVICE(gpio), 1, LPC1768_GPIO_IRQ_BASE);
++    sysbus_connect_irq(SYS_BUS_DEVICE(gpio), 0, qdev_get_gpio_in(armv7m, 21));
++
++    /* UART0: register block and external interrupt line 5. */
++    uart0 = qdev_new(TYPE_LPC1768_UART);
++    object_property_add_child(OBJECT(machine), "uart0", OBJECT(uart0));
++    qdev_prop_set_chr(uart0, "chardev", serial_hd(0));
++    sysbus_realize_and_unref(SYS_BUS_DEVICE(uart0), &error_fatal);
++    sysbus_mmio_map(SYS_BUS_DEVICE(uart0), 0, LPC1768_UART0_BASE);
++    sysbus_connect_irq(SYS_BUS_DEVICE(uart0), 0, qdev_get_gpio_in(armv7m, 5));
++    /* Load the compiled firmware, if one was supplied. */
++    armv7m_load_kernel(ARMV7M(armv7m)->cpu,
++                       machine->kernel_filename,
++                       0, LPC1768_FLASH_SIZE);
++}
++
++static void lpc1768_machine_init(MachineClass *mc)
++{
++    static const char * const valid_cpu_types[] = {
++        ARM_CPU_TYPE_NAME("cortex-m3"),
++        NULL
++    };
++
++    mc->desc = "NXP LPC1768 development board (Cortex-M3)";
++    mc->init = lpc1768_init;
++    mc->valid_cpu_types = valid_cpu_types;
++    mc->default_cpu_type = ARM_CPU_TYPE_NAME("cortex-m3");
++    mc->ignore_memory_transaction_failures = true;
++}
++
++DEFINE_MACHINE_ARM("lpc1768", lpc1768_machine_init)
+diff --git a/hw/arm/meson.build b/hw/arm/meson.build
+index 4233a80..4db7f14 100644
+--- a/hw/arm/meson.build
++++ b/hw/arm/meson.build
+@@ -8,6 +8,7 @@ arm_common_ss.add(when: 'CONFIG_MICROBIT', if_true: files('microbit.c'))
+ arm_common_ss.add(when: 'CONFIG_MPS3R', if_true: files('mps3r.c'))
+ arm_common_ss.add(when: 'CONFIG_MUSICPAL', if_true: [files('musicpal.c')])
+ arm_common_ss.add(when: 'CONFIG_NETDUINOPLUS2', if_true: files('netduinoplus2.c'))
++arm_common_ss.add(when: 'CONFIG_LPC1768', if_true: files('lpc1768.c'))
+ arm_common_ss.add(when: 'CONFIG_OLIMEX_STM32_H405', if_true: files('olimex-stm32-h405.c'))
+ arm_common_ss.add(when: 'CONFIG_NPCM7XX', if_true: files('npcm7xx.c', 'npcm7xx_boards.c'))
+ arm_common_ss.add(when: 'CONFIG_NPCM8XX', if_true: files('npcm8xx.c', 'npcm8xx_boards.c'))
+diff --git a/hw/char/Kconfig b/hw/char/Kconfig
+index 020c0a8..e1755f3 100644
+--- a/hw/char/Kconfig
++++ b/hw/char/Kconfig
+@@ -1,97 +1,100 @@
+-config ESCC
+-    bool
+-
+-config HTIF
+-    bool
+-
+-config PARALLEL
+-    bool
+-    default y
+-    depends on ISA_BUS
+-
+-config PL011
+-    bool
+-    # The PL011 has both a Rust and a C implementation
+-    select PL011_C if !HAVE_RUST
+-    select X_PL011_RUST if HAVE_RUST
+-
+-config PL011_C
+-    bool
+-
+-config SERIAL
+-    bool
+-
+-config SERIAL_ISA
+-    bool
+-    default y
+-    depends on ISA_BUS
+-    select SERIAL
+-
+-config SERIAL_MM
+-    bool
+-    select SERIAL
+-
+-config SERIAL_PCI
+-    bool
+-    default y if PCI_DEVICES
+-    depends on PCI
+-    select SERIAL
+-
+-config SERIAL_PCI_MULTI
+-    bool
+-    default y if PCI_DEVICES
+-    depends on PCI
+-    select SERIAL
+-
+-config VIRTIO_SERIAL
+-    bool
+-    default y
+-    depends on VIRTIO
+-
+-config MAX78000_UART
+-    bool
+-
+-config STM32F2XX_USART
+-    bool
+-
+-config STM32L4X5_USART
+-    bool
+-
+-config CMSDK_APB_UART
+-    bool
+-
+-config SCLPCONSOLE
+-    bool
+-
+-config TERMINAL3270
+-    bool
+-
+-config SH_SCI
+-    bool
+-
+-config RENESAS_SCI
+-    bool
+-
+-config AVR_USART
+-    bool
+-
+-config DIVA_GSP
+-    bool
+-
+-config MCHP_PFSOC_MMUART
+-    bool
+-    select SERIAL
+-
+-config SIFIVE_UART
+-    bool
+-
+-config GOLDFISH_TTY
+-    bool
+-
+-config SHAKTI_UART
+-    bool
+-
+-config IP_OCTAL_232
+-    bool
+-    default y
+-    depends on IPACK
++config ESCC
++    bool
++
++config HTIF
++    bool
++
++config PARALLEL
++    bool
++    default y
++    depends on ISA_BUS
++
++config PL011
++    bool
++    # The PL011 has both a Rust and a C implementation
++    select PL011_C if !HAVE_RUST
++    select X_PL011_RUST if HAVE_RUST
++
++config PL011_C
++    bool
++
++config SERIAL
++    bool
++
++config SERIAL_ISA
++    bool
++    default y
++    depends on ISA_BUS
++    select SERIAL
++
++config SERIAL_MM
++    bool
++    select SERIAL
++
++config SERIAL_PCI
++    bool
++    default y if PCI_DEVICES
++    depends on PCI
++    select SERIAL
++
++config SERIAL_PCI_MULTI
++    bool
++    default y if PCI_DEVICES
++    depends on PCI
++    select SERIAL
++
++config VIRTIO_SERIAL
++    bool
++    default y
++    depends on VIRTIO
++
++config LPC1768_UART
++    bool
++
++config MAX78000_UART
++    bool
++
++config STM32F2XX_USART
++    bool
++
++config STM32L4X5_USART
++    bool
++
++config CMSDK_APB_UART
++    bool
++
++config SCLPCONSOLE
++    bool
++
++config TERMINAL3270
++    bool
++
++config SH_SCI
++    bool
++
++config RENESAS_SCI
++    bool
++
++config AVR_USART
++    bool
++
++config DIVA_GSP
++    bool
++
++config MCHP_PFSOC_MMUART
++    bool
++    select SERIAL
++
++config SIFIVE_UART
++    bool
++
++config GOLDFISH_TTY
++    bool
++
++config SHAKTI_UART
++    bool
++
++config IP_OCTAL_232
++    bool
++    default y
++    depends on IPACK
+diff --git a/hw/char/lpc1768_uart.c b/hw/char/lpc1768_uart.c
+new file mode 100644
+index 0000000..fdd07d2
+--- /dev/null
++++ b/hw/char/lpc1768_uart.c
+@@ -0,0 +1,405 @@
++#include "qemu/osdep.h"
++#include "hw/char/lpc1768_uart.h"
++#include "hw/core/qdev-properties.h"
++#include "hw/core/qdev-properties-system.h"
++#include "qemu/log.h"
++#include "qemu/module.h"
++
++#define UART_RBR_THR_DLL 0x00
++#define UART_IER_DLM     0x04
++#define UART_IIR_FCR     0x08
++#define UART_LCR         0x0C
++#define UART_LSR         0x14
++#define UART_SCR         0x1C
++#define UART_ACR         0x20
++#define UART_ICR         0x24
++#define UART_FDR         0x28
++#define UART_TER         0x30
++
++#define IER_RBR   (1U << 0)
++#define IER_THRE  (1U << 1)
++#define IER_RLS   (1U << 2)
++
++#define IIR_NONE  0x01
++#define IIR_THRE  0x02
++#define IIR_RDA   0x04
++#define IIR_RLS   0x06
++
++#define LCR_DLAB  (1U << 7)
++
++#define LSR_DR    (1U << 0)
++#define LSR_OE    (1U << 1)
++#define LSR_THRE  (1U << 5)
++#define LSR_TEMT  (1U << 6)
++
++#define FCR_ENABLE  (1U << 0)
++#define TER_TXEN    (1U << 7)
++
++static unsigned int lpc1768_uart_rx_count(LPC1768UARTState *s)
++{
++    return fifo8_num_used(&s->rx_fifo);
++}
++
++static void lpc1768_uart_update_irq(LPC1768UARTState *s)
++{
++    uint8_t iir = IIR_NONE;
++    unsigned int rx_count = lpc1768_uart_rx_count(s);
++
++    if ((s->ier & IER_RLS) && (s->lsr & 0x1E)) {
++        iir = IIR_RLS;
++    } else if ((s->ier & IER_RBR) && rx_count > 0) {
++        iir = IIR_RDA;
++    } else if ((s->ier & IER_THRE) && s->thre_irq_pending) {
++        iir = IIR_THRE;
++    }
++
++    s->iir = iir;
++    qemu_set_irq(s->irq, (iir & IIR_NONE) == 0);
++}
++
++static void lpc1768_uart_cancel_transmit(LPC1768UARTState *s)
++{
++    g_clear_handle_id(&s->watch_tag, g_source_remove);
++    s->tx_pending = false;
++}
++
++static void lpc1768_uart_tx_complete(LPC1768UARTState *s)
++{
++    s->tx_pending = false;
++    s->lsr |= LSR_THRE | LSR_TEMT;
++    s->thre_irq_pending = true;
++    lpc1768_uart_update_irq(s);
++}
++
++static gboolean lpc1768_uart_transmit(void *do_not_use,
++                                       GIOCondition cond, void *opaque)
++{
++    LPC1768UARTState *s = opaque;
++    int ret;
++
++    (void)do_not_use;
++    (void)cond;
++
++    s->watch_tag = 0;
++
++    if (!s->tx_pending || !(s->ter & TER_TXEN)) {
++        return G_SOURCE_REMOVE;
++    }
++
++    ret = qemu_chr_fe_write(&s->chr, &s->tx_data, 1);
++    if (ret <= 0) {
++        s->watch_tag = qemu_chr_fe_add_watch(
++            &s->chr, G_IO_OUT | G_IO_HUP, lpc1768_uart_transmit, s);
++
++        if (s->watch_tag) {
++            return G_SOURCE_REMOVE;
++        }
++
++        /*
++         * No usable backend/watch: drain the byte instead of leaving
++         * the guest permanently blocked.
++         */
++    }
++
++    lpc1768_uart_tx_complete(s);
++    return G_SOURCE_REMOVE;
++}
++
++static int lpc1768_uart_can_receive(void *opaque)
++{
++    LPC1768UARTState *s = opaque;
++    unsigned int capacity = (s->fcr & FCR_ENABLE)
++                            ? LPC1768_UART_FIFO_SIZE : 1;
++
++    return lpc1768_uart_rx_count(s) < capacity;
++}
++
++static void lpc1768_uart_receive(void *opaque, const uint8_t *buf, int size)
++{
++    LPC1768UARTState *s = opaque;
++    int i;
++
++    for (i = 0; i < size; i++) {
++        if (!lpc1768_uart_can_receive(s)) {
++            s->lsr |= LSR_OE;
++            break;
++        }
++
++        fifo8_push(&s->rx_fifo, buf[i]);
++    }
++
++    if (lpc1768_uart_rx_count(s)) {
++        s->lsr |= LSR_DR;
++    }
++
++    lpc1768_uart_update_irq(s);
++}
++
++static void lpc1768_uart_reset(DeviceState *dev)
++{
++    LPC1768UARTState *s = LPC1768_UART(dev);
++
++    lpc1768_uart_cancel_transmit(s);
++    fifo8_reset(&s->rx_fifo);
++
++    s->dll = 0;
++    s->dlm = 0;
++    s->ier = 0;
++    s->iir = IIR_NONE;
++    s->fcr = 0;
++    s->lcr = 0;
++    s->mcr = 0;
++    s->lsr = LSR_THRE | LSR_TEMT;
++    s->msr = 0;
++    s->scr = 0;
++    s->acr = 0;
++    s->icr = 0;
++    s->fdr = 0x10;
++    s->ter = TER_TXEN;
++    s->thre_irq_pending = false;
++
++    lpc1768_uart_update_irq(s);
++}
++
++static uint64_t lpc1768_uart_read(void *opaque, hwaddr addr,
++                                  unsigned int size)
++{
++    LPC1768UARTState *s = opaque;
++    uint8_t value = 0;
++
++    (void)size;
++
++    switch (addr) {
++    case UART_RBR_THR_DLL:
++        if (s->lcr & LCR_DLAB) {
++            value = s->dll;
++        } else if (lpc1768_uart_rx_count(s)) {
++            value = fifo8_pop(&s->rx_fifo);
++            if (!lpc1768_uart_rx_count(s)) {
++                s->lsr &= ~LSR_DR;
++            }
++            lpc1768_uart_update_irq(s);
++            qemu_chr_fe_accept_input(&s->chr);
++        }
++        break;
++
++    case UART_IER_DLM:
++        value = (s->lcr & LCR_DLAB) ? s->dlm : s->ier;
++        break;
++
++    case UART_IIR_FCR:
++        value = s->iir | ((s->fcr & FCR_ENABLE) ? 0xC0 : 0);
++        if ((s->iir & 0x0F) == IIR_THRE) {
++            s->thre_irq_pending = false;
++            lpc1768_uart_update_irq(s);
++        }
++        break;
++
++    case UART_LCR:
++        value = s->lcr;
++        break;
++
++    case UART_LSR:
++        value = s->lsr;
++        s->lsr &= ~LSR_OE;
++        lpc1768_uart_update_irq(s);
++        break;
++
++    case UART_SCR:
++        value = s->scr;
++        break;
++
++    case UART_ACR:
++        value = s->acr;
++        break;
++
++    case UART_ICR:
++        value = s->icr;
++        break;
++
++    case UART_FDR:
++        value = s->fdr;
++        break;
++
++    case UART_TER:
++        value = s->ter;
++        break;
++
++    default:
++        qemu_log_mask(LOG_GUEST_ERROR,
++                      "lpc1768-uart: invalid read at offset 0x%"
++                      HWADDR_PRIx "\n", addr);
++        break;
++    }
++
++    return value;
++}
++
++static void lpc1768_uart_write(void *opaque, hwaddr addr,
++                               uint64_t value, unsigned int size)
++{
++    LPC1768UARTState *s = opaque;
++    uint8_t data = value & 0xFF;
++
++    (void)size;
++
++    switch (addr) {
++    case UART_RBR_THR_DLL:
++        if (s->lcr & LCR_DLAB) {
++            s->dll = data;
++        } else if (s->ter & TER_TXEN) {
++            if (s->tx_pending) {
++                qemu_log_mask(LOG_GUEST_ERROR,
++                              "lpc1768-uart: transmit buffer busy\n");
++                break;
++            }
++
++            s->tx_data = data;
++            s->tx_pending = true;
++            s->lsr &= ~(LSR_THRE | LSR_TEMT);
++            s->thre_irq_pending = false;
++
++            lpc1768_uart_transmit(NULL, G_IO_OUT, s);
++        }
++        break;
++
++    case UART_IER_DLM:
++        if (s->lcr & LCR_DLAB) {
++            s->dlm = data;
++        } else {
++            uint8_t old_ier = s->ier;
++            s->ier = data & 0x0F;
++
++            if (!(old_ier & IER_THRE) && (s->ier & IER_THRE)
++                && (s->lsr & LSR_THRE)) {
++                s->thre_irq_pending = true;
++            }
++
++            lpc1768_uart_update_irq(s);
++        }
++        break;
++
++    case UART_IIR_FCR:
++        s->fcr = data & 0xC1;
++
++        if (data & (1U << 1)) {
++            fifo8_reset(&s->rx_fifo);
++            s->lsr &= ~LSR_DR;
++        }
++
++        lpc1768_uart_update_irq(s);
++        qemu_chr_fe_accept_input(&s->chr);
++        break;
++
++    case UART_LCR:
++        s->lcr = data;
++        break;
++
++    case UART_SCR:
++        s->scr = data;
++        break;
++
++    case UART_ACR:
++        s->acr = data;
++        break;
++
++    case UART_ICR:
++        s->icr = data;
++        break;
++
++    case UART_FDR:
++        s->fdr = data;
++        break;
++
++    case UART_TER:
++        s->ter = data & TER_TXEN;
++        if ((s->ter & TER_TXEN) && s->tx_pending && !s->watch_tag) {
++            lpc1768_uart_transmit(NULL, G_IO_OUT, s);
++        }
++        break;
++
++    default:
++        qemu_log_mask(LOG_GUEST_ERROR,
++                      "lpc1768-uart: invalid write at offset 0x%"
++                      HWADDR_PRIx "\n", addr);
++        break;
++    }
++}
++
++static const MemoryRegionOps lpc1768_uart_ops = {
++    .read = lpc1768_uart_read,
++    .write = lpc1768_uart_write,
++    .endianness = DEVICE_LITTLE_ENDIAN,
++    .valid = {
++        .min_access_size = 1,
++        .max_access_size = 4,
++        .unaligned = false,
++    },
++    .impl = {
++        .min_access_size = 1,
++        .max_access_size = 4,
++        .unaligned = false,
++    },
++};
++
++static const Property lpc1768_uart_properties[] = {
++    DEFINE_PROP_CHR("chardev", LPC1768UARTState, chr),
++};
++
++static void lpc1768_uart_init(Object *obj)
++{
++    LPC1768UARTState *s = LPC1768_UART(obj);
++
++    fifo8_create(&s->rx_fifo, LPC1768_UART_FIFO_SIZE);
++
++    sysbus_init_irq(SYS_BUS_DEVICE(obj), &s->irq);
++
++    memory_region_init_io(&s->mmio, obj, &lpc1768_uart_ops, s,
++                          TYPE_LPC1768_UART, 0x40);
++    sysbus_init_mmio(SYS_BUS_DEVICE(obj), &s->mmio);
++}
++
++static void lpc1768_uart_realize(DeviceState *dev, Error **errp)
++{
++    LPC1768UARTState *s = LPC1768_UART(dev);
++
++    qemu_chr_fe_set_handlers(&s->chr,
++                             lpc1768_uart_can_receive,
++                             lpc1768_uart_receive,
++                             NULL, NULL, s, NULL, true);
++}
++
++static void lpc1768_uart_unrealize(DeviceState *dev)
++{
++    LPC1768UARTState *s = LPC1768_UART(dev);
++
++    lpc1768_uart_cancel_transmit(s);
++    qemu_chr_fe_set_handlers(&s->chr, NULL, NULL, NULL, NULL,
++                             NULL, NULL, false);
++    fifo8_destroy(&s->rx_fifo);
++}
++
++static void lpc1768_uart_class_init(ObjectClass *klass, const void *data)
++{
++    DeviceClass *dc = DEVICE_CLASS(klass);
++
++    device_class_set_legacy_reset(dc, lpc1768_uart_reset);
++    device_class_set_props(dc, lpc1768_uart_properties);
++    dc->realize = lpc1768_uart_realize;
++    dc->unrealize = lpc1768_uart_unrealize;
++}
++
++static const TypeInfo lpc1768_uart_info = {
++    .name = TYPE_LPC1768_UART,
++    .parent = TYPE_SYS_BUS_DEVICE,
++    .instance_size = sizeof(LPC1768UARTState),
++    .instance_init = lpc1768_uart_init,
++    .class_init = lpc1768_uart_class_init,
++};
++
++static void lpc1768_uart_register_types(void)
++{
++    type_register_static(&lpc1768_uart_info);
++}
++
++type_init(lpc1768_uart_register_types)
+diff --git a/hw/char/meson.build b/hw/char/meson.build
+index fc3d7ee..af0a973 100644
+--- a/hw/char/meson.build
++++ b/hw/char/meson.build
+@@ -1,5 +1,6 @@
+ system_ss.add(when: 'CONFIG_CADENCE', if_true: files('cadence_uart.c'))
+ system_ss.add(when: 'CONFIG_CMSDK_APB_UART', if_true: files('cmsdk-apb-uart.c'))
++system_ss.add(when: 'CONFIG_LPC1768_UART', if_true: files('lpc1768_uart.c'))
+ system_ss.add(when: 'CONFIG_ESCC', if_true: files('escc.c'))
+ system_ss.add(when: 'CONFIG_GRLIB', if_true: files('grlib_apbuart.c'))
+ system_ss.add(when: 'CONFIG_IBEX', if_true: files('ibex_uart.c'))
+diff --git a/hw/gpio/Kconfig b/hw/gpio/Kconfig
+index a209294..6238cd9 100644
+--- a/hw/gpio/Kconfig
++++ b/hw/gpio/Kconfig
+@@ -30,3 +30,6 @@ config PCF8574
+ 
+ config ZAURUS_SCOOP
+     bool
++
++config LPC1768_GPIO
++    bool
+diff --git a/hw/gpio/lpc1768_gpio.c b/hw/gpio/lpc1768_gpio.c
+new file mode 100644
+index 0000000..8b3ae0c
+--- /dev/null
++++ b/hw/gpio/lpc1768_gpio.c
+@@ -0,0 +1,386 @@
++/*
++ * LPC1768 GPIO model for QEMU
++ *
++ * SPDX-License-Identifier: GPL-2.0-or-later
++ */
++
++#include "qemu/osdep.h"
++#include "qemu/log.h"
++#include "hw/gpio/lpc1768_gpio.h"
++
++#define LPC1768_GPIO_PORT_SIZE 0x20
++#define LPC1768_GPIO_MMIO_SIZE 0xA0
++
++/* GPIO interrupt controller registers */
++#define LPC1768_GPIO_IRQ_BASE      0x40028000
++#define LPC1768_GPIO_IRQ_MMIO_SIZE 0xB8
++
++#define LPC1768_IOINTSTATUS 0x80
++
++#define LPC1768_IO0INTSTATR 0x84
++#define LPC1768_IO0INTSTATF 0x88
++#define LPC1768_IO0INTCLR   0x8C
++#define LPC1768_IO0INTENR   0x90
++#define LPC1768_IO0INTENF   0x94
++
++#define LPC1768_IO2INTSTATR 0xA4
++#define LPC1768_IO2INTSTATF 0xA8
++#define LPC1768_IO2INTCLR   0xAC
++#define LPC1768_IO2INTENR   0xB0
++#define LPC1768_IO2INTENF   0xB4
++
++#define LPC1768_FIODIR  0x00
++#define LPC1768_FIOMASK 0x10
++#define LPC1768_FIOPIN  0x14
++#define LPC1768_FIOSET  0x18
++#define LPC1768_FIOCLR  0x1C
++
++static void lpc1768_gpio_update_irq(LPC1768GpioState *s)
++{
++    uint32_t pending;
++
++    pending =
++        (s->rising_status[0] & s->rising_enable[0]) |
++        (s->falling_status[0] & s->falling_enable[0]) |
++        (s->rising_status[2] & s->rising_enable[2]) |
++        (s->falling_status[2] & s->falling_enable[2]);
++
++    qemu_set_irq(s->eint3_irq, pending != 0);
++}
++
++static void lpc1768_gpio_update_port(LPC1768GpioState *s,
++                                     unsigned port)
++{
++    unsigned pin;
++
++    for (pin = 0; pin < LPC1768_GPIO_PINS_PER_PORT; pin++) {
++        uint32_t bit = 1u << pin;
++        unsigned line = port * LPC1768_GPIO_PINS_PER_PORT + pin;
++
++        int level = (s->dir[port] & bit) &&
++                    (s->output_latch[port] & bit);
++
++        qemu_set_irq(s->gpio_out[line], level);
++    }
++}
++
++static void lpc1768_gpio_reset(DeviceState *dev)
++{
++    LPC1768GpioState *s = LPC1768_GPIO(dev);
++    unsigned port;
++
++    for (port = 0; port < LPC1768_GPIO_PORTS; port++) {
++        s->dir[port] = 0;
++        s->mask[port] = 0;
++        s->output_latch[port] = 0;
++        s->external_input[port] = 0;
++        s->rising_status[port] = 0;
++        s->falling_status[port] = 0;
++        s->rising_enable[port] = 0;
++        s->falling_enable[port] = 0;
++        lpc1768_gpio_update_port(s, port);
++    }
++    qemu_set_irq(s->eint3_irq, 0);
++}
++
++
++static void lpc1768_gpio_set_input(void *opaque, int line, int level)
++{
++    LPC1768GpioState *s = opaque;
++    unsigned port = line / LPC1768_GPIO_PINS_PER_PORT;
++    unsigned pin = line % LPC1768_GPIO_PINS_PER_PORT;
++    uint32_t bit = 1u << pin;
++    bool old_level;
++
++    if (port >= LPC1768_GPIO_PORTS) {
++        return;
++    }
++
++    old_level = (s->external_input[port] & bit) != 0;
++
++    if (level) {
++        s->external_input[port] |= bit;
++    } else {
++        s->external_input[port] &= ~bit;
++    }
++
++    /* Detect rising and falling edges on GPIO ports 0 and 2. */
++    if (old_level != !!level && (port == 0 || port == 2)) {
++        if (level) {
++            s->rising_status[port] |= bit;
++        } else {
++            s->falling_status[port] |= bit;
++        }
++
++        lpc1768_gpio_update_irq(s);
++    }
++}
++
++
++static uint64_t lpc1768_gpio_read(void *opaque, hwaddr addr,
++                                  unsigned int size)
++{
++    LPC1768GpioState *s = opaque;
++    unsigned port = addr / LPC1768_GPIO_PORT_SIZE;
++    unsigned offset = addr % LPC1768_GPIO_PORT_SIZE;
++    uint32_t pin_value;
++
++    if (port >= LPC1768_GPIO_PORTS) {
++        qemu_log_mask(LOG_GUEST_ERROR,
++                      "LPC1768 GPIO: invalid address 0x%"
++                      HWADDR_PRIx "\n", addr);
++        return 0;
++    }
++
++    switch (offset) {
++    case LPC1768_FIODIR:
++        return s->dir[port];
++
++    case LPC1768_FIOMASK:
++        return s->mask[port];
++
++    case LPC1768_FIOPIN:
++        pin_value = (s->output_latch[port] & s->dir[port]) |
++                    (s->external_input[port] & ~s->dir[port]);
++        return pin_value & ~s->mask[port];
++
++    case LPC1768_FIOSET:
++        return s->output_latch[port];
++
++    case LPC1768_FIOCLR:
++        return 0;
++
++    default:
++        qemu_log_mask(LOG_GUEST_ERROR,
++                      "LPC1768 GPIO: invalid register offset 0x%"
++                      HWADDR_PRIx "\n", (hwaddr)offset);
++        return 0;
++    }
++}
++
++static void lpc1768_gpio_write(void *opaque, hwaddr addr,
++                               uint64_t value, unsigned int size)
++{
++    LPC1768GpioState *s = opaque;
++    unsigned port = addr / LPC1768_GPIO_PORT_SIZE;
++    unsigned offset = addr % LPC1768_GPIO_PORT_SIZE;
++    uint32_t data = (uint32_t)value;
++    uint32_t writable;
++
++    if (port >= LPC1768_GPIO_PORTS) {
++        qemu_log_mask(LOG_GUEST_ERROR,
++                      "LPC1768 GPIO: invalid address 0x%"
++                      HWADDR_PRIx "\n", addr);
++        return;
++    }
++
++    /* Masked bits and input pins must not change the output latch. */
++    writable = ~s->mask[port] & s->dir[port];
++
++    switch (offset) {
++    case LPC1768_FIODIR:
++        s->dir[port] = data;
++        lpc1768_gpio_update_port(s, port);
++        return;
++
++    case LPC1768_FIOMASK:
++        s->mask[port] = data;
++        return;
++
++    case LPC1768_FIOPIN:
++        s->output_latch[port] =
++            (s->output_latch[port] & ~writable) |
++            (data & writable);
++        lpc1768_gpio_update_port(s, port);
++        return;
++
++    case LPC1768_FIOSET:
++        s->output_latch[port] |= data & writable;
++        lpc1768_gpio_update_port(s, port);
++        return;
++
++    case LPC1768_FIOCLR:
++        s->output_latch[port] &= ~(data & writable);
++        lpc1768_gpio_update_port(s, port);
++        return;
++
++    default:
++        qemu_log_mask(LOG_GUEST_ERROR,
++                      "LPC1768 GPIO: invalid register offset 0x%"
++                      HWADDR_PRIx "\n", (hwaddr)offset);
++        return;
++    }
++}
++
++static uint64_t lpc1768_gpio_irq_read(void *opaque, hwaddr addr,
++                                      unsigned int size)
++{
++    LPC1768GpioState *s = opaque;
++    uint32_t status = 0;
++
++    switch (addr) {
++    case LPC1768_IOINTSTATUS:
++        if ((s->rising_status[0] & s->rising_enable[0]) ||
++            (s->falling_status[0] & s->falling_enable[0])) {
++            status |= 1u << 0;
++        }
++        if ((s->rising_status[2] & s->rising_enable[2]) ||
++            (s->falling_status[2] & s->falling_enable[2])) {
++            status |= 1u << 2;
++        }
++        return status;
++
++    case LPC1768_IO0INTSTATR:
++        return s->rising_status[0];
++    case LPC1768_IO0INTSTATF:
++        return s->falling_status[0];
++    case LPC1768_IO0INTCLR:
++        return 0;
++    case LPC1768_IO0INTENR:
++        return s->rising_enable[0];
++    case LPC1768_IO0INTENF:
++        return s->falling_enable[0];
++
++    case LPC1768_IO2INTSTATR:
++        return s->rising_status[2];
++    case LPC1768_IO2INTSTATF:
++        return s->falling_status[2];
++    case LPC1768_IO2INTCLR:
++        return 0;
++    case LPC1768_IO2INTENR:
++        return s->rising_enable[2];
++    case LPC1768_IO2INTENF:
++        return s->falling_enable[2];
++
++    default:
++        qemu_log_mask(LOG_GUEST_ERROR,
++                      "LPC1768 GPIO: invalid IRQ register offset 0x%"
++                      HWADDR_PRIx "\n", addr);
++        return 0;
++    }
++}
++
++static void lpc1768_gpio_irq_write(void *opaque, hwaddr addr,
++                                   uint64_t value, unsigned int size)
++{
++    LPC1768GpioState *s = opaque;
++    uint32_t data = (uint32_t)value;
++
++    switch (addr) {
++    case LPC1768_IO0INTCLR:
++        s->rising_status[0] &= ~data;
++        s->falling_status[0] &= ~data;
++        break;
++
++    case LPC1768_IO0INTENR:
++        s->rising_enable[0] = data;
++        break;
++
++    case LPC1768_IO0INTENF:
++        s->falling_enable[0] = data;
++        break;
++
++    case LPC1768_IO2INTCLR:
++        s->rising_status[2] &= ~data;
++        s->falling_status[2] &= ~data;
++        break;
++
++    case LPC1768_IO2INTENR:
++        s->rising_enable[2] = data;
++        break;
++
++    case LPC1768_IO2INTENF:
++        s->falling_enable[2] = data;
++        break;
++
++    case LPC1768_IOINTSTATUS:
++    case LPC1768_IO0INTSTATR:
++    case LPC1768_IO0INTSTATF:
++    case LPC1768_IO2INTSTATR:
++    case LPC1768_IO2INTSTATF:
++        qemu_log_mask(LOG_GUEST_ERROR,
++                      "LPC1768 GPIO: write to read-only IRQ register "
++                      "at offset 0x%" HWADDR_PRIx "\n", addr);
++        return;
++
++    default:
++        qemu_log_mask(LOG_GUEST_ERROR,
++                      "LPC1768 GPIO: invalid IRQ register offset 0x%"
++                      HWADDR_PRIx "\n", addr);
++        return;
++    }
++
++    lpc1768_gpio_update_irq(s);
++}
++static const MemoryRegionOps lpc1768_gpio_irq_ops = {
++    .read = lpc1768_gpio_irq_read,
++    .write = lpc1768_gpio_irq_write,
++    .endianness = DEVICE_NATIVE_ENDIAN,
++    .valid = {
++        .min_access_size = 4,
++        .max_access_size = 4,
++        .unaligned = false,
++    },
++    .impl = {
++        .min_access_size = 4,
++        .max_access_size = 4,
++        .unaligned = false,
++    },
++};
++static const MemoryRegionOps lpc1768_gpio_ops = {
++    .read = lpc1768_gpio_read,
++    .write = lpc1768_gpio_write,
++    .endianness = DEVICE_NATIVE_ENDIAN,
++    .valid = {
++        .min_access_size = 4,
++        .max_access_size = 4,
++        .unaligned = false,
++    },
++    .impl = {
++        .min_access_size = 4,
++        .max_access_size = 4,
++        .unaligned = false,
++    },
++};
++
++static void lpc1768_gpio_init(Object *obj)
++{
++    LPC1768GpioState *s = LPC1768_GPIO(obj);
++
++    memory_region_init_io(&s->mmio, obj, &lpc1768_gpio_ops, s,
++                          TYPE_LPC1768_GPIO, LPC1768_GPIO_MMIO_SIZE);
++
++    sysbus_init_mmio(SYS_BUS_DEVICE(obj), &s->mmio);
++    memory_region_init_io(&s->irq_mmio, obj, &lpc1768_gpio_irq_ops, s,
++                      "lpc1768-gpio-irq", LPC1768_GPIO_IRQ_MMIO_SIZE);
++
++    sysbus_init_mmio(SYS_BUS_DEVICE(obj), &s->irq_mmio);
++    sysbus_init_irq(SYS_BUS_DEVICE(obj), &s->eint3_irq);
++    qdev_init_gpio_out(DEVICE(obj), s->gpio_out,
++                       LPC1768_GPIO_TOTAL_PINS);
++    qdev_init_gpio_in(DEVICE(obj), lpc1768_gpio_set_input,
++                      LPC1768_GPIO_TOTAL_PINS);
++}
++
++static void lpc1768_gpio_class_init(ObjectClass *klass,
++                                    const void *data)
++{
++    DeviceClass *dc = DEVICE_CLASS(klass);
++
++    device_class_set_legacy_reset(dc, lpc1768_gpio_reset);
++}
++
++static const TypeInfo lpc1768_gpio_type_info = {
++    .name = TYPE_LPC1768_GPIO,
++    .parent = TYPE_SYS_BUS_DEVICE,
++    .instance_size = sizeof(LPC1768GpioState),
++    .instance_init = lpc1768_gpio_init,
++    .class_init = lpc1768_gpio_class_init,
++};
++
++static void lpc1768_gpio_register_types(void)
++{
++    type_register_static(&lpc1768_gpio_type_info);
++}
++
++type_init(lpc1768_gpio_register_types)
+diff --git a/hw/gpio/meson.build b/hw/gpio/meson.build
+index 6a67ee9..98a8952 100644
+--- a/hw/gpio/meson.build
++++ b/hw/gpio/meson.build
+@@ -19,3 +19,5 @@ system_ss.add(when: 'CONFIG_ASPEED_SOC', if_true: files('aspeed_gpio.c'))
+ system_ss.add(when: 'CONFIG_ASPEED_SOC', if_true: files('aspeed_sgpio.c'))
+ system_ss.add(when: 'CONFIG_SIFIVE_GPIO', if_true: files('sifive_gpio.c'))
+ system_ss.add(when: 'CONFIG_PCF8574', if_true: files('pcf8574.c'))
++
++system_ss.add(when: 'CONFIG_LPC1768_GPIO', if_true: files('lpc1768_gpio.c'))
+diff --git a/include/hw/char/lpc1768_uart.h b/include/hw/char/lpc1768_uart.h
+new file mode 100644
+index 0000000..eb1ddb8
+--- /dev/null
++++ b/include/hw/char/lpc1768_uart.h
+@@ -0,0 +1,46 @@
++#ifndef HW_CHAR_LPC1768_UART_H
++#define HW_CHAR_LPC1768_UART_H
++
++#include <stdint.h>
++
++#include "chardev/char-fe.h"
++#include "hw/core/irq.h"
++#include "hw/core/sysbus.h"
++#include "qemu/fifo8.h"
++
++#define TYPE_LPC1768_UART "lpc1768-uart"
++OBJECT_DECLARE_SIMPLE_TYPE(LPC1768UARTState, LPC1768_UART)
++
++#define LPC1768_UART_FIFO_SIZE 16
++
++struct LPC1768UARTState {
++    SysBusDevice parent_obj;
++
++    MemoryRegion mmio;
++    CharFrontend chr;
++    qemu_irq irq;
++
++    Fifo8 rx_fifo;
++
++    uint8_t dll;
++    uint8_t dlm;
++    uint8_t ier;
++    uint8_t iir;
++    uint8_t fcr;
++    uint8_t lcr;
++    uint8_t mcr;
++    uint8_t lsr;
++    uint8_t msr;
++    uint8_t scr;
++    uint8_t acr;
++    uint8_t icr;
++    uint8_t fdr;
++    uint8_t ter;
++
++    bool thre_irq_pending;
++    bool tx_pending;
++    uint8_t tx_data;
++    guint watch_tag;
++};
++
++#endif
+diff --git a/include/hw/gpio/lpc1768_gpio.h b/include/hw/gpio/lpc1768_gpio.h
+new file mode 100644
+index 0000000..4586906
+--- /dev/null
++++ b/include/hw/gpio/lpc1768_gpio.h
+@@ -0,0 +1,50 @@
++#ifndef HW_LPC1768_GPIO_H
++#define HW_LPC1768_GPIO_H
++
++#include "hw/core/irq.h"
++#include "hw/core/sysbus.h"
++#include "qom/object.h"
++
++#define TYPE_LPC1768_GPIO "lpc1768-gpio"
++OBJECT_DECLARE_SIMPLE_TYPE(LPC1768GpioState, LPC1768_GPIO)
++
++#define LPC1768_GPIO_PORTS 5
++#define LPC1768_GPIO_PINS_PER_PORT 32
++#define LPC1768_GPIO_TOTAL_PINS \
++    (LPC1768_GPIO_PORTS * LPC1768_GPIO_PINS_PER_PORT)
++
++
++struct LPC1768GpioState {
++    SysBusDevice parent_obj;
++
++    /* Memory-mapped GPIO registers. */
++    MemoryRegion mmio;
++
++    /* Memory-mapped GPIO interrupt registers. */
++    MemoryRegion irq_mmio;
++
++    /* GPIO interrupt output connected to the Cortex-M3 NVIC. */
++    qemu_irq eint3_irq;
++
++    uint32_t dir[LPC1768_GPIO_PORTS];
++    uint32_t mask[LPC1768_GPIO_PORTS];
++
++    /* Output values written by the guest CPU. */
++    uint32_t output_latch[LPC1768_GPIO_PORTS];
++
++    /* Logic levels supplied by external devices. */
++    uint32_t external_input[LPC1768_GPIO_PORTS];
++
++    /* Latched interrupt status for rising and falling edges. */
++    uint32_t rising_status[LPC1768_GPIO_PORTS];
++    uint32_t falling_status[LPC1768_GPIO_PORTS];
++
++    /* Interrupt enables for rising and falling edges. */
++    uint32_t rising_enable[LPC1768_GPIO_PORTS];
++    uint32_t falling_enable[LPC1768_GPIO_PORTS];
++
++    qemu_irq gpio_out[LPC1768_GPIO_TOTAL_PINS];
++};
++
++
++#endif
+diff --git a/subprojects/keycodemapdb.wrap b/subprojects/keycodemapdb.wrap
+index dda7b0e..bdd1d15 100644
+--- a/subprojects/keycodemapdb.wrap
++++ b/subprojects/keycodemapdb.wrap
+@@ -1,4 +1,4 @@
+ [wrap-git]
+-url = https://gitlab.com/qemu-project/keycodemapdb.git
++url = https://github.com/qemu/keycodemapdb.git
+ revision = f5772a62ec52591ff6870b7e8ef32482371f22c6
+ depth = 1
+diff --git a/tests/qtest/lpc1768-flash-test.c b/tests/qtest/lpc1768-flash-test.c
+new file mode 100644
+index 0000000..860cf45
+--- /dev/null
++++ b/tests/qtest/lpc1768-flash-test.c
+@@ -0,0 +1,89 @@
++
++#include "qemu/osdep.h"
++#include "libqtest-single.h"
++
++#include <glib/gstdio.h>
++#include <unistd.h>
++
++static void test_flash_initial_vector(void)
++{
++    static const uint8_t expected[] = {
++        0x00, 0x80, 0x00, 0x10, /* Initial SP: 0x10008000 */
++        0x09, 0x00, 0x00, 0x00  /* Reset vector: 0x00000009 */
++    };
++        
++        const size_t firmware_size = 0x2004;
++    uint8_t *firmware = g_malloc0(firmware_size);
++    const uint32_t marker = 0x12345678;
++
++    uint8_t actual[sizeof(expected)];
++    g_autofree char *firmware_path = NULL;
++    g_autofree char *qemu_path = NULL;
++    int fd;
++    ssize_t written;
++
++    fd = g_file_open_tmp("qtest-lpc1768-flash-XXXXXX",
++                         &firmware_path, NULL);
++    g_assert_cmpint(fd, >=, 0);
++        
++            memcpy(firmware, expected, sizeof(expected));
++    firmware[0x2000] = marker & 0xFF;
++    firmware[0x2001] = (marker >> 8) & 0xFF;
++    firmware[0x2002] = (marker >> 16) & 0xFF;
++    firmware[0x2003] = (marker >> 24) & 0xFF;
++
++    written = write(fd, firmware, firmware_size);
++    g_free(firmware);
++    g_assert_cmpint(written, ==, (ssize_t)firmware_size);
++    close(fd);
++    g_assert_cmpint(written, ==, (ssize_t)firmware_size);
++    qemu_path = g_strdup(firmware_path);
++
++for (char *p = qemu_path; *p; p++) {
++    if (*p == '\\') {
++        *p = '/';
++    }
++}
++
++    global_qtest = qtest_initf(
++    "-machine lpc1768 -kernel %s -S",
++    qemu_path);
++
++    g_assert_nonnull(global_qtest);
++
++    g_unlink(firmware_path);
++
++    qtest_memread(global_qtest, 0x00000000,
++                  actual, sizeof(actual));
++
++    g_assert_cmpmem(actual, sizeof(actual),
++                    expected, sizeof(expected));
++
++    /* Flash beyond the 8 KiB boot ROM alias stays accessible. */
++    g_assert_cmphex(readl(0x2000), ==, 0x12345678);
++
++    /* MAP=0 selects the placeholder ROM at address zero. */
++    writel(0x400FC040, 0);
++    g_assert_cmphex(readl(0), ==, 0xA5A5A5A5);
++
++    /* Flash beyond the ROM alias must remain readable. */
++    g_assert_cmphex(readl(0x2000), ==, 0x12345678);
++
++    /* MAP=1 restores Flash at address zero. */
++    writel(0x400FC040, 1);
++    qtest_memread(global_qtest, 0, actual, sizeof(actual));
++    g_assert_cmpmem(actual, sizeof(actual),
++                    expected, sizeof(expected));
++
++    qtest_end();
++}
++
++int main(int argc, char **argv)
++{
++    g_test_init(&argc, &argv, NULL);
++
++    qtest_add_func("lpc1768/flash/initial_vector",
++                   test_flash_initial_vector);
++
++    return g_test_run();
++}
+diff --git a/tests/qtest/lpc1768-gpio-test.c b/tests/qtest/lpc1768-gpio-test.c
+new file mode 100644
+index 0000000..dc581f8
+--- /dev/null
++++ b/tests/qtest/lpc1768-gpio-test.c
+@@ -0,0 +1,260 @@
++#include "qemu/osdep.h"
++#include "libqtest-single.h"
++
++#define GPIO_BASE  0x2009C000
++#define FIODIR(p)  (GPIO_BASE + (p) * 0x20)
++#define FIOMASK(p) (GPIO_BASE + (p) * 0x20 + 0x10)
++#define FIOPIN(p)  (GPIO_BASE + (p) * 0x20 + 0x14)
++#define FIOSET(p)  (GPIO_BASE + (p) * 0x20 + 0x18)
++#define FIOCLR(p)  (GPIO_BASE + (p) * 0x20 + 0x1C)
++
++#define GPIO_IRQ_BASE 0x40028000
++#define NVIC_ISPR 0xE000E200
++#define NVIC_ICPR 0xE000E280
++#define IOINTSTATUS  (GPIO_IRQ_BASE + 0x80)
++
++#define IO0INTSTATR  (GPIO_IRQ_BASE + 0x84)
++#define IO0INTSTATF  (GPIO_IRQ_BASE + 0x88)
++#define IO0INTCLR    (GPIO_IRQ_BASE + 0x8C)
++#define IO0INTENR    (GPIO_IRQ_BASE + 0x90)
++#define IO0INTENF    (GPIO_IRQ_BASE + 0x94)
++
++#define IO2INTSTATR  (GPIO_IRQ_BASE + 0xA4)
++#define IO2INTSTATF  (GPIO_IRQ_BASE + 0xA8)
++#define IO2INTCLR    (GPIO_IRQ_BASE + 0xAC)
++#define IO2INTENR    (GPIO_IRQ_BASE + 0xB0)
++#define IO2INTENF    (GPIO_IRQ_BASE + 0xB4)
++static void test_gpio_output(void)
++{
++    uint32_t bit = 1u << 22;
++
++    writel(FIODIR(0), bit);
++    writel(FIOSET(0), bit);
++    g_assert_cmphex(readl(FIOPIN(0)), ==, bit);
++
++    writel(FIOCLR(0), bit);
++    g_assert_cmphex(readl(FIOPIN(0)), ==, 0);
++
++    qtest_system_reset(global_qtest);
++    g_assert_cmphex(readl(FIODIR(0)), ==, 0);
++}
++
++static void test_gpio_external_input(void)
++{
++    uint32_t bit = 1u << 10;
++
++    writel(FIODIR(2), 0);
++    writel(FIOMASK(2), 0);
++
++    qtest_set_irq_in(global_qtest, "/machine/gpio", NULL,
++                     2 * 32 + 10, 1);
++    g_assert_cmphex(readl(FIOPIN(2)), ==, bit);
++
++    qtest_set_irq_in(global_qtest, "/machine/gpio", NULL,
++                     2 * 32 + 10, 0);
++    g_assert_cmphex(readl(FIOPIN(2)), ==, 0);
++}
++
++
++static void test_gpio_interrupts(void)
++{
++    uint32_t bit = 1u << 5;
++
++    qtest_system_reset(global_qtest);
++
++    /* Intercept the GPIO device's interrupt output. */
++    qtest_irq_intercept_out_named(global_qtest, "/machine/gpio",
++                              "sysbus-irq");
++
++    /* Configure P0.5 as an input. */
++    writel(FIODIR(0), 0);
++
++    /* Enable rising-edge interrupt on P0.5. */
++    writel(IO0INTENR, bit);
++
++    /* Generate a rising edge: 0 -> 1. */
++    qtest_set_irq_in(global_qtest, "/machine/gpio", NULL, 5, 0);
++    qtest_set_irq_in(global_qtest, "/machine/gpio", NULL, 5, 1);
++
++    g_assert_cmphex(readl(IO0INTSTATR) & bit, ==, bit);
++    g_assert_cmphex(readl(IOINTSTATUS) & 1u, ==, 1u);
++
++    /* Verify the interrupt output is asserted. */
++    g_assert_true(qtest_get_irq(global_qtest, 0));
++
++    /* Clear the interrupt and verify the output deasserts. */
++    writel(IO0INTCLR, bit);
++
++    g_assert_cmphex(readl(IO0INTSTATR) & bit, ==, 0);
++    g_assert_false(qtest_get_irq(global_qtest, 0));
++
++    /* Enable falling-edge interrupt. */
++    writel(IO0INTENF, bit);
++
++    /* Generate a falling edge: 1 -> 0. */
++    qtest_set_irq_in(global_qtest, "/machine/gpio", NULL, 5, 0);
++
++    g_assert_cmphex(readl(IO0INTSTATF) & bit, ==, bit);
++    g_assert_cmphex(readl(IOINTSTATUS) & 1u, ==, 1u);
++    g_assert_true(qtest_get_irq(global_qtest, 0));
++
++    /* Clear the interrupt output again. */
++    writel(IO0INTCLR, bit);
++
++    g_assert_cmphex(readl(IO0INTSTATF) & bit, ==, 0);
++    g_assert_false(qtest_get_irq(global_qtest, 0));
++}
++static void test_gpio_interrupt_reaches_nvic(void)
++{
++    uint32_t gpio_bit = 1u << 5;
++    uint32_t irq_bit = 1u << 21;
++
++    qtest_system_reset(global_qtest);
++
++    /* Clear any stale pending state for external IRQ 21. */
++    writel(NVIC_ICPR, irq_bit);
++
++    /* Configure P0.5 as an input. */
++    writel(FIODIR(0), 0);
++
++    /* Enable rising-edge interrupt on P0.5. */
++    writel(IO0INTENR, gpio_bit);
++
++    /* GPIO interrupt output must initially be low. */
++    g_assert_false(qtest_get_irq(global_qtest, 0));
++
++    /* Generate a rising edge: 0 -> 1. */
++    qtest_set_irq_in(global_qtest, "/machine/gpio", NULL, 5, 0);
++    qtest_set_irq_in(global_qtest, "/machine/gpio", NULL, 5, 1);
++
++    /* GPIO peripheral must report the interrupt. */
++    g_assert_cmphex(readl(IO0INTSTATR) & gpio_bit, ==, gpio_bit);
++    g_assert_cmphex(readl(IOINTSTATUS) & 1u, ==, 1u);
++
++    /* GPIO interrupt output must be high. */
++    
++
++    /* External IRQ 21 should now be pending in the NVIC. */
++    g_assert_cmphex(readl(NVIC_ISPR) & irq_bit, ==, irq_bit);
++}
++static void test_nvic_pending_register(void)
++{
++    uint32_t irq_bit = 1u << 21;
++
++    qtest_system_reset(global_qtest);
++
++    writel(NVIC_ICPR, irq_bit);
++    g_assert_cmphex(readl(NVIC_ISPR) & irq_bit, ==, 0);
++
++    writel(NVIC_ISPR, irq_bit);
++    g_assert_cmphex(readl(NVIC_ISPR) & irq_bit, ==, irq_bit);
++}
++static void test_armv7m_irq_input_reaches_nvic(void)
++{
++    uint32_t irq_bit = 1u << 21;
++
++    qtest_system_reset(global_qtest);
++
++    /* Clear any stale pending state. */
++    writel(NVIC_ICPR, irq_bit);
++    g_assert_cmphex(readl(NVIC_ISPR) & irq_bit, ==, 0);
++
++    /* Drive external IRQ input 21 directly on ARMv7M. */
++    qtest_set_irq_in(global_qtest, "/machine/armv7m",
++                     NULL, 21, 1);
++
++    /* Verify that NVIC records the pending interrupt. */
++    g_assert_cmphex(readl(NVIC_ISPR) & irq_bit, ==, irq_bit);
++}
++static void test_gpio_mask_behavior(void)
++{
++    uint32_t bit = 1u << 22;
++
++    qtest_system_reset(global_qtest);
++
++    writel(FIODIR(0), bit);
++    writel(FIOMASK(0), 0);
++
++    /* Set the output bit while unmasked. */
++    writel(FIOSET(0), bit);
++    g_assert_cmphex(readl(FIOPIN(0)), ==, bit);
++
++    /* Masked reads return zero; masked writes must not change the latch. */
++    writel(FIOMASK(0), bit);
++    g_assert_cmphex(readl(FIOPIN(0)), ==, 0);
++    writel(FIOCLR(0), bit);
++
++    /* Unmasking reveals that the masked clear had no effect. */
++    writel(FIOMASK(0), 0);
++    g_assert_cmphex(readl(FIOPIN(0)), ==, bit);
++
++    /* A masked SET must not set a previously cleared output. */
++    writel(FIOCLR(0), bit);
++    g_assert_cmphex(readl(FIOPIN(0)), ==, 0);
++
++    writel(FIOMASK(0), bit);
++    writel(FIOSET(0), bit);
++
++    writel(FIOMASK(0), 0);
++    g_assert_cmphex(readl(FIOPIN(0)), ==, 0);
++}
++static void test_gpio_port2_interrupt_reaches_nvic(void)
++{
++    uint32_t gpio_bit = 1u << 5;
++    uint32_t irq_bit = 1u << 21;
++    int input_line = 2 * 32 + 5;
++
++    qtest_system_reset(global_qtest);
++
++   
++
++    writel(NVIC_ICPR, irq_bit);
++    writel(FIODIR(2), 0);
++    writel(IO2INTENR, gpio_bit);
++
++    
++    qtest_set_irq_in(global_qtest, "/machine/gpio", NULL,
++                     input_line, 0);
++    qtest_set_irq_in(global_qtest, "/machine/gpio", NULL,
++                     input_line, 1);
++
++    g_assert_cmphex(readl(IO2INTSTATR) & gpio_bit,
++                    ==, gpio_bit);
++    g_assert_cmphex(readl(IOINTSTATUS) & 4u,
++                    ==, 4u);
++    
++    g_assert_cmphex(readl(NVIC_ISPR) & irq_bit,
++                    ==, irq_bit);
++}
++int main(int argc, char **argv)
++{
++    g_test_init(&argc, &argv, NULL);
++qtest_add_func("lpc1768/gpio/output_and_reset",
++               test_gpio_output);
++
++qtest_add_func("lpc1768/gpio/external_input",
++               test_gpio_external_input);
++
++qtest_add_func("lpc1768/gpio/interrupt_reaches_nvic",
++               test_gpio_interrupt_reaches_nvic);
++
++
++
++qtest_add_func("lpc1768/gpio/nvic_pending_register",
++               test_nvic_pending_register);
++qtest_add_func("lpc1768/gpio/armv7m_irq_input",
++               test_armv7m_irq_input_reaches_nvic);
++qtest_add_func("lpc1768/gpio/port2_interrupt_reaches_nvic",
++               test_gpio_port2_interrupt_reaches_nvic);
++qtest_add_func("lpc1768/gpio/mask_behavior",
++               test_gpio_mask_behavior);
++qtest_add_func("lpc1768/gpio/interrupts",
++               test_gpio_interrupts);
++    qtest_start("-machine lpc1768");
++
++int result = g_test_run();
++
++    qtest_end();
++    return result;
++}
++
+diff --git a/tests/qtest/lpc1768-memmap-test.c b/tests/qtest/lpc1768-memmap-test.c
+new file mode 100644
+index 0000000..226f01d
+--- /dev/null
++++ b/tests/qtest/lpc1768-memmap-test.c
+@@ -0,0 +1,36 @@
++#include "qemu/osdep.h"
++#include "libqtest-single.h"
++
++#define MEMMAP_BASE 0x400FC040
++#define MEMMAP_MAP  0x1
++
++static void test_memmap_register(void)
++{
++    /* Without a firmware image, reset mapping selects the placeholder ROM. */
++    g_assert_cmphex(readl(MEMMAP_BASE), ==, 0);
++    g_assert_cmphex(readl(0), ==, 0xA5A5A5A5);
++    g_assert_cmphex(readl(0x1FFF0000), ==, 0xA5A5A5A5);
++
++    /* MAP=1 selects user Flash at address zero. */
++    writel(MEMMAP_BASE, MEMMAP_MAP);
++    g_assert_cmphex(readl(MEMMAP_BASE), ==, MEMMAP_MAP);
++    g_assert_cmphex(readl(0), ==, 0);
++
++    /* Reserved bits are ignored; only bit zero is implemented. */
++    writel(MEMMAP_BASE, 0xFFFFFFFF);
++    g_assert_cmphex(readl(MEMMAP_BASE), ==, MEMMAP_MAP);
++
++    writel(MEMMAP_BASE, 0);
++    g_assert_cmphex(readl(MEMMAP_BASE), ==, 0);
++    g_assert_cmphex(readl(0), ==, 0xA5A5A5A5);
++}
++
++int main(int argc, char **argv)
++{
++    g_test_init(&argc, &argv, NULL);
++    qtest_add_func("lpc1768/memory/memmap_register", test_memmap_register);
++    qtest_start("-machine lpc1768");
++    int result = g_test_run();
++    qtest_end();
++    return result;
++}
+diff --git a/tests/qtest/lpc1768-memory-test.c b/tests/qtest/lpc1768-memory-test.c
+new file mode 100644
+index 0000000..fc82b4d
+--- /dev/null
++++ b/tests/qtest/lpc1768-memory-test.c
+@@ -0,0 +1,96 @@
++#include "qemu/osdep.h"
++#include "libqtest-single.h"
++
++#define LOCAL_SRAM_BASE 0x10000000
++#define LOCAL_SRAM_SIZE 0x8000
++
++#define AHB_SRAM0_BASE  0x2007C000
++#define AHB_SRAM1_BASE  0x20080000
++#define AHB_SRAM_SIZE   0x4000
++
++static void test_sram_read_write(void)
++{
++    uint32_t value;
++
++    writel(LOCAL_SRAM_BASE, 0x12345678);
++    writel(AHB_SRAM0_BASE,  0xABCDEF01);
++    writel(AHB_SRAM1_BASE,  0x87654321);
++
++    g_assert_cmphex(readl(LOCAL_SRAM_BASE), ==, 0x12345678);
++    g_assert_cmphex(readl(AHB_SRAM0_BASE),  ==, 0xABCDEF01);
++    g_assert_cmphex(readl(AHB_SRAM1_BASE),  ==, 0x87654321);
++
++    value = readl(LOCAL_SRAM_BASE);
++    g_assert_cmphex(value, ==, 0x12345678);
++}
++
++static void test_sram_last_word(void)
++{
++    uint64_t local_last = LOCAL_SRAM_BASE + LOCAL_SRAM_SIZE - 4;
++    uint64_t ahb0_last = AHB_SRAM0_BASE + AHB_SRAM_SIZE - 4;
++    uint64_t ahb1_last = AHB_SRAM1_BASE + AHB_SRAM_SIZE - 4;
++
++    writel(local_last, 0x11223344);
++    writel(ahb0_last,  0x55667788);
++    writel(ahb1_last,  0xAABBCCDD);
++
++    g_assert_cmphex(readl(local_last), ==, 0x11223344);
++    g_assert_cmphex(readl(ahb0_last),  ==, 0x55667788);
++    g_assert_cmphex(readl(ahb1_last),  ==, 0xAABBCCDD);
++}
++
++static void test_ahb_sram_boundary(void)
++{
++    uint64_t ahb0_last = AHB_SRAM1_BASE - 4;
++    uint64_t ahb1_first = AHB_SRAM1_BASE;
++
++    writel(ahb0_last,  0x13579BDF);
++    writel(ahb1_first, 0x2468ACE0);
++
++    g_assert_cmphex(readl(ahb0_last), ==, 0x13579BDF);
++    g_assert_cmphex(readl(ahb1_first), ==, 0x2468ACE0);
++}
++
++static void test_sram_out_of_bounds_write(void)
++{
++    uint64_t local_last = LOCAL_SRAM_BASE + LOCAL_SRAM_SIZE - 4;
++    uint64_t local_end = LOCAL_SRAM_BASE + LOCAL_SRAM_SIZE;
++
++    uint64_t ahb1_last = AHB_SRAM1_BASE + AHB_SRAM_SIZE - 4;
++    uint64_t ahb1_end = AHB_SRAM1_BASE + AHB_SRAM_SIZE;
++
++    /* مقداردهی آخرین کلمهٔ معتبر حافظه */
++    writel(local_last, 0x12345678);
++    writel(ahb1_last, 0xABCDEF01);
++
++    /* نوشتن در اولین آدرس خارج از هر ناحیه */
++    writel(local_end, 0xDEADBEEF);
++    writel(ahb1_end, 0xCAFEBABE);
++
++    /* نوشتن نامعتبر نباید کلمات معتبر را تغییر دهد */
++    g_assert_cmphex(readl(local_last), ==, 0x12345678);
++    g_assert_cmphex(readl(ahb1_last), ==, 0xABCDEF01);
++}
++
++int main(int argc, char **argv)
++{
++    g_test_init(&argc, &argv, NULL);
++
++    qtest_add_func("lpc1768/memory/sram_read_write",
++                   test_sram_read_write);
++    qtest_add_func("lpc1768/memory/sram_last_word",
++                   test_sram_last_word);
++
++    qtest_add_func("lpc1768/memory/ahb_sram_boundary",
++                   test_ahb_sram_boundary);
++
++    qtest_add_func("lpc1768/memory/sram_out_of_bounds_write",
++               test_sram_out_of_bounds_write);
++    qtest_start("-machine lpc1768");
++
++int result = g_test_run();
++
++qtest_end();
++
++return result;
++}
+diff --git a/tests/qtest/lpc1768-uart-test.c b/tests/qtest/lpc1768-uart-test.c
+new file mode 100644
+index 0000000..9e150d6
+--- /dev/null
++++ b/tests/qtest/lpc1768-uart-test.c
+@@ -0,0 +1,154 @@
++#include "qemu/osdep.h"
++#include "libqtest-single.h"
++#include "qemu/sockets.h"
++
++#define UART0_BASE 0x4000C000
++
++#define UART_RBR_THR_DLL 0x00
++#define UART_IER_DLM     0x04
++#define UART_IIR_FCR     0x08
++#define UART_LCR         0x0C
++#define UART_LSR         0x14
++#define UART_SCR         0x1C
++#define UART_FDR         0x28
++#define UART_TER         0x30
++
++#define UART_LCR_DLAB    0x80
++
++static void test_uart_registers(void)
++{
++    qtest_start("-machine lpc1768");
++
++    /* Verify the reset values. */
++    g_assert_cmphex(readl(UART0_BASE + UART_IER_DLM), ==, 0x00);
++    g_assert_cmphex(readl(UART0_BASE + UART_LSR), ==, 0x60);
++    g_assert_cmphex(readl(UART0_BASE + UART_FDR), ==, 0x10);
++    g_assert_cmphex(readl(UART0_BASE + UART_TER), ==, 0x80);
++
++    /* DLAB selects DLL and DLM at offsets 0x00 and 0x04. */
++    writel(UART0_BASE + UART_LCR, UART_LCR_DLAB);
++    writel(UART0_BASE + UART_RBR_THR_DLL, 0x5A);
++    writel(UART0_BASE + UART_IER_DLM, 0xA5);
++
++    g_assert_cmphex(readl(UART0_BASE + UART_RBR_THR_DLL), ==, 0x5A);
++    g_assert_cmphex(readl(UART0_BASE + UART_IER_DLM), ==, 0xA5);
++
++    /* Without DLAB, offset 0x04 accesses IER instead of DLM. */
++    writel(UART0_BASE + UART_LCR, 0x03);
++    writel(UART0_BASE + UART_IER_DLM, 0x05);
++
++    g_assert_cmphex(readl(UART0_BASE + UART_LCR), ==, 0x03);
++    g_assert_cmphex(readl(UART0_BASE + UART_IER_DLM), ==, 0x05);
++
++    /* Enabling THRE interrupt should report it once, then clear it. */
++    writel(UART0_BASE + UART_IER_DLM, 0x02);
++    g_assert_cmphex(readl(UART0_BASE + UART_IIR_FCR), ==, 0x02);
++    g_assert_cmphex(readl(UART0_BASE + UART_IIR_FCR), ==, 0x01);
++
++    /* Scratch register should preserve the written value. */
++    writel(UART0_BASE + UART_SCR, 0xA6);
++    g_assert_cmphex(readl(UART0_BASE + UART_SCR), ==, 0xA6);
++
++    qtest_end();
++}
++
++static void test_uart_tx_rx(void)
++{
++    QTestState *qts;
++    int sock_fd;
++    uint8_t byte;
++    GPollFD pfd = { .fd = -1, .events = G_IO_IN };
++    int poll_result;
++    int i;
++
++    qts = qtest_init_with_serial("-machine lpc1768", &sock_fd);
++    pfd.fd = sock_fd;
++
++    /* TX: a byte written to THR must reach the serial socket. */
++    qtest_writel(qts, UART0_BASE + UART_LCR, 0x03);
++    qtest_writel(qts, UART0_BASE + UART_RBR_THR_DLL, 0xA5);
++
++    poll_result = g_poll(&pfd, 1, 1000);
++    g_assert_cmpint(poll_result, >, 0);
++
++    g_assert_cmpint(recv(sock_fd, &byte, 1, 0), ==, 1);
++    g_assert_cmphex(byte, ==, 0xA5);
++
++    /* RX: a byte sent through the serial socket must reach RBR. */
++    byte = 0x3C;
++    g_assert_cmpint(qemu_send_full(sock_fd, &byte, 1), ==, 1);
++
++    for (i = 0; i < 1000; i++) {
++        if (qtest_readl(qts, UART0_BASE + UART_LSR) & 0x01) {
++            break;
++        }
++        g_usleep(1000);
++    }
++
++    g_assert_cmpint(i, <, 1000);
++    g_assert_cmphex(qtest_readl(qts, UART0_BASE + UART_RBR_THR_DLL),
++                    ==, 0x3C);
++
++    qtest_quit(qts);
++    closesocket(sock_fd);
++}
++
++
++#define NVIC_ISPR 0xE000E200
++#define NVIC_ICPR 0xE000E280
++
++static void test_uart_rx_interrupt_reaches_nvic(void)
++{
++    QTestState *qts;
++    int sock_fd;
++    uint8_t byte = 0x3C;
++    int i;
++    uint32_t irq_bit = 1u << 5;
++
++    qts = qtest_init_with_serial("-machine lpc1768", &sock_fd);
++
++    /* Observe UART0's interrupt output. */
++
++    /* Clear any stale pending state for UART0 IRQ 5. */
++    qtest_writel(qts, NVIC_ICPR, irq_bit);
++    g_assert_cmphex(qtest_readl(qts, NVIC_ISPR) & irq_bit, ==, 0);
++
++    /* Configure 8-bit UART mode and enable receive-data interrupts. */
++    qtest_writel(qts, UART0_BASE + UART_LCR, 0x03);
++    qtest_writel(qts, UART0_BASE + UART_IER_DLM, 0x01);
++
++    /* Send a byte to UART0 through the serial socket. */
++    g_assert_cmpint(qemu_send_full(sock_fd, &byte, 1), ==, 1);
++
++    for (i = 0; i < 1000; i++) {
++        if (qtest_readl(qts, UART0_BASE + UART_LSR) & 0x01) {
++            break;
++        }
++        g_usleep(1000);
++    }
++    g_assert_cmpint(i, <, 1000);
++
++    /* IIR must report a received-data-available interrupt. */
++    g_assert_cmphex(qtest_readl(qts, UART0_BASE + UART_IIR_FCR) & 0x0F,
++                    ==, 0x04);
++
++    /* Verify the UART IRQ output and NVIC pending bit. */
++    g_assert_cmphex(qtest_readl(qts, NVIC_ISPR) & irq_bit, ==, irq_bit);
++
++    /* Read RBR to consume the received byte. */
++    g_assert_cmphex(qtest_readl(qts, UART0_BASE + UART_RBR_THR_DLL),
++                    ==, byte);
++
++    qtest_quit(qts);
++    closesocket(sock_fd);
++}
++
++int main(int argc, char **argv)
++{
++    g_test_init(&argc, &argv, NULL);
++    qtest_add_func("lpc1768/uart/registers", test_uart_registers);
++    qtest_add_func("lpc1768/uart/tx-rx", test_uart_tx_rx);
++    qtest_add_func("lpc1768/uart/rx-interrupt-nvic", test_uart_rx_interrupt_reaches_nvic);
++    int result = g_test_run();
++    return result;
++}
+diff --git a/tests/qtest/meson.build b/tests/qtest/meson.build
+index 78b3010..29e9ee1 100644
+--- a/tests/qtest/meson.build
++++ b/tests/qtest/meson.build
+@@ -256,6 +256,11 @@ qtests_arm = \
+   (config_all_devices.has_key('CONFIG_CAN_FLEXCAN') ? ['flexcan-test'] : []) + \
+   (config_all_devices.has_key('CONFIG_STM32L4X5_SOC') and
+    config_all_devices.has_key('CONFIG_DM163')? ['dm163-test'] : []) + \
++  (config_all_devices.has_key('CONFIG_LPC1768') ? ['lpc1768-gpio-test'] : []) + \
++  (config_all_devices.has_key('CONFIG_LPC1768') ? ['lpc1768-memory-test'] : []) + \
++  (config_all_devices.has_key('CONFIG_LPC1768') ? ['lpc1768-flash-test'] : []) + \
++  (config_all_devices.has_key('CONFIG_LPC1768') ? ['lpc1768-memmap-test'] : []) + \
++  (config_all_devices.has_key('CONFIG_LPC1768') ? ['lpc1768-uart-test'] : []) + \
+   ['arm-cpu-features',
+    'boot-serial-test']
+ 
+-- 
+2.55.0
+
