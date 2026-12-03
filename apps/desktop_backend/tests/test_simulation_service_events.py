@@ -1,5 +1,20 @@
-﻿import asyncio
+import asyncio
 from app.services.simulation_service import SimulationService
+from app.validation.schema_validator import SchemaValidator
+
+
+
+
+def validate_protocol_events(events):
+    validator = SchemaValidator()
+
+    for event in events:
+        validator.validate_event(event)
+
+        if event["type"] == "FIRMWARE_LOADED":
+            validator.validate_firmware(
+                event["payload"]["firmware"]
+            )
 
 
 def test_firmware_loaded_events():
@@ -14,6 +29,7 @@ def test_firmware_loaded_events():
     assert result["success"] is True
 
     events = service.get_session_events(session_id)
+    validate_protocol_events(events)
     event_types = [event["type"] for event in events]
 
     assert "SESSION_STATE_CHANGED" in event_types
@@ -48,6 +64,7 @@ def test_failed_start_emits_error_event():
     asyncio.run(service.start_simulation(session_id))
 
     events = service.get_session_events(session_id)
+    validate_protocol_events(events)
     event_types = [event["type"] for event in events]
 
     assert "ERROR" in event_types

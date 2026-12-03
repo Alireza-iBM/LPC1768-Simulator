@@ -35,7 +35,8 @@ class SimulationService:
             "event_manager": event_manager,
             "engine": FakeEngineAdapter(
                 event_manager,
-                startup_failure=startup_failure
+                startup_failure=startup_failure,
+                session_id=session_id
             ),
             "hardware": FakeHardwareAdapter()
         }
@@ -101,10 +102,14 @@ class SimulationService:
 
         engine_hardware = runtime["engine"].get_hardware_state()
 
-        hardware_status["gpio_pins"] = engine_hardware.get(
-            "gpio_pins",
-            {}
-        )
+        legacy_gpio_pins = {
+            f"P{pin['port']}.{pin['pin']}": bool(pin["level"])
+            for pin in engine_hardware["gpio"]["pins"]
+            if pin["level"] is not None
+        }
+
+        hardware_status["gpio_pins"] = legacy_gpio_pins
+        hardware_status["hardware_state"] = engine_hardware
 
         return hardware_status
 

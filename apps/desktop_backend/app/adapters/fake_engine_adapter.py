@@ -15,12 +15,14 @@ from app.fixtures.mock_data import (
 
 class FakeEngineAdapter(EngineInterface):
 
-    def __init__(self, event_manager=None, startup_failure=False):
+    def __init__(self, event_manager=None, startup_failure=False, session_id="mock-session"):
+        self.session_id = session_id
         self.running = False
         self.paused = False
         self.loaded_firmware = None
 
         self.gpio_pins = MOCK_GPIO_STATE.copy()
+        self.gpio_directions = {}
 
         self.event_manager = event_manager or EventManager()
         self.startup_failure = startup_failure
@@ -156,6 +158,7 @@ class FakeEngineAdapter(EngineInterface):
         self.running = False
         self.paused = False
         self.gpio_pins = MOCK_GPIO_STATE.copy()
+        self.gpio_directions = {}
 
         self.event_manager.emit(
             "ENGINE_RESET",
@@ -208,6 +211,8 @@ class FakeEngineAdapter(EngineInterface):
                 registers[name] = value
 
         return {
+            "schema_version": "1.0.0",
+            "session_id": self.session_id,
             "available": True,
             "source": "mock",
             "halted": not self.running or self.paused,
@@ -216,9 +221,36 @@ class FakeEngineAdapter(EngineInterface):
         }
 
     def get_hardware_state(self):
+        timestamp = datetime.now(timezone.utc).isoformat()
+        pins = []
+
+        for pin_name, value in sorted(self.gpio_pins.items()):
+            match = re.fullmatch(r"P([0-4])\.(\d{1,2})", pin_name.upper())
+            if not match:
+                continue
+
+            port = int(match.group(1))
+            pin = int(match.group(2))
+
+            pins.append({
+                "port": port,
+                "pin": pin,
+                "direction": self.gpio_directions.get(pin_name, "unknown"),
+                "level": int(bool(value)),
+                "updated_at": timestamp
+            })
 
         return {
-            "gpio_pins": self.gpio_pins.copy()
+            "schema_version": "1.0.0",
+            "session_id": self.session_id,
+            "board": "LPC1768",
+            "peripherals": ["GPIO"],
+            "gpio": {
+                "schema_version": "1.0.0",
+                "session_id": self.session_id,
+                "pins": pins
+            },
+            "updated_at": timestamp
         }
 
     def is_valid_gpio_pin(self, pin):
@@ -249,6 +281,7 @@ class FakeEngineAdapter(EngineInterface):
 
         pin = pin.strip().upper()
         self.gpio_pins[pin] = bool(value)
+        self.gpio_directions[pin] = "input"
 
         self.event_manager.emit(
             "GPIO_CHANGED",

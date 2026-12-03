@@ -25,6 +25,7 @@ app = FastAPI(
 
 # Backend availability state
 app.state.backend_available = True
+app.state.simulation_service = simulation_service
 
 
 @app.exception_handler(HTTPException)
