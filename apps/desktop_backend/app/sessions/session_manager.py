@@ -2,6 +2,8 @@
 from datetime import datetime, timezone
 from uuid import uuid4
 
+from app.models.session import SessionModel, FirmwareModel, ProtocolSessionModel
+
 
 class SessionManager:
 
@@ -25,6 +27,9 @@ class SessionManager:
             "config": config or {},
             "events": []
         }
+
+        validated_session = SessionModel.model_validate(session)
+        session = validated_session.model_dump(mode="json", exclude_none=True)
 
         self.sessions[session_id] = session
         return session
@@ -61,11 +66,13 @@ class SessionManager:
         if session is None:
             return False
 
+        validated_firmware = FirmwareModel.model_validate(firmware)
+        firmware = validated_firmware.model_dump(mode="json", exclude_none=True)
+
         session["firmware"] = firmware
         session["updated_at"] = datetime.now(timezone.utc).isoformat()
 
         return True
-
     def to_protocol_session(self, session):
         if session is None:
             return None
@@ -82,7 +89,8 @@ class SessionManager:
         if session.get("firmware") is not None:
             result["firmware"] = session["firmware"]
 
-        return result
+        validated = ProtocolSessionModel.model_validate(result)
+        return validated.model_dump(mode="json", exclude_none=True)
 
     def list_sessions(self):
         return list(self.sessions.values())
@@ -116,3 +124,7 @@ class SessionManager:
             return None
 
         return session["events"].copy()
+
+
+
+

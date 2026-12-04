@@ -54,3 +54,11 @@ def test_clear_events():
 
     assert result["success"] is True
     assert manager.get_events() == []
+
+
+def test_event_uses_manager_session_id_by_default():
+    manager = EventManager(session_id="session-123")
+
+    event = manager.emit("LOG")
+
+    assert event["session_id"] == "session-123"

@@ -5,6 +5,8 @@ from app.adapters.fake_engine_adapter import FakeEngineAdapter
 from app.adapters.fake_hardware_adapter import FakeHardwareAdapter
 from app.services.event_manager import EventManager
 from app.sessions.session_manager import SessionManager
+from app.models.runtime import RuntimeModel
+from app.models.gpio import GPIOStateModel
 from app.websocket.websocket_router import websocket_manager
 
 
@@ -24,26 +26,26 @@ class SimulationService:
         session = self.session_manager.create_session(config)
         session_id = session["session_id"]
 
-        event_manager = EventManager()
+        event_manager = EventManager(session_id=session_id)
 
         startup_failure = config.get(
             "simulate_startup_failure",
             False
         )
 
-        self.runtimes[session_id] = {
-            "event_manager": event_manager,
-            "engine": FakeEngineAdapter(
+        self.runtimes[session_id] = RuntimeModel(
+            event_manager=event_manager,
+            engine=FakeEngineAdapter(
                 event_manager,
                 startup_failure=startup_failure,
                 session_id=session_id
             ),
-            "hardware": FakeHardwareAdapter()
-        }
+            hardware=FakeHardwareAdapter()
+        )
 
         return session
 
-    def get_runtime(self, session_id):
+    def get_runtime(self, session_id) -> RuntimeModel | None:
         return self.runtimes.get(session_id)
 
     def get_session(self, session_id):
@@ -70,7 +72,7 @@ class SimulationService:
         runtime = self.get_runtime(session_id)
 
         if runtime is not None:
-            runtime["event_manager"].emit(
+            runtime.event_manager.emit(
                 "SESSION_STATE_CHANGED",
                 session_id=session_id,
                 payload={"status": status}
@@ -98,9 +100,16 @@ class SimulationService:
         return self.session_manager.delete_session(session_id)
 
     def _get_hardware_status(self, runtime):
-        hardware_status = runtime["hardware"].get_status()
+        hardware_status = runtime.hardware.get_status()
 
-        engine_hardware = runtime["engine"].get_hardware_state()
+        engine_hardware = runtime.engine.get_hardware_state()
+
+        validated_gpio = GPIOStateModel.model_validate(
+            engine_hardware["gpio"]
+        )
+        engine_hardware["gpio"] = validated_gpio.model_dump(
+            mode="json"
+        )
 
         legacy_gpio_pins = {
             f"P{pin['port']}.{pin['pin']}": bool(pin["level"])
@@ -119,7 +128,7 @@ class SimulationService:
         if runtime is None:
             return
 
-        event_manager = runtime["event_manager"]
+        event_manager = runtime.event_manager
         events = event_manager.get_events()
 
         for event in events:
@@ -223,7 +232,7 @@ class SimulationService:
                 "message": "Session not found"
             }
 
-        result = runtime["engine"].load_firmware(firmware_path)
+        result = runtime.engine.load_firmware(firmware_path)
 
         if result.get("success"):
             self._update_session_status(session_id, "ready")
@@ -239,7 +248,7 @@ class SimulationService:
                 firmware_info
             )
 
-            runtime["event_manager"].emit(
+            runtime.event_manager.emit(
                 "FIRMWARE_LOADED",
                 session_id=session_id,
                 payload={
@@ -260,7 +269,7 @@ class SimulationService:
                 "message": "Session not found"
             }
 
-        result = runtime["engine"].set_gpio_input(pin, value)
+        result = runtime.engine.set_gpio_input(pin, value)
 
         await self._sync_events(session_id)
 
@@ -275,7 +284,7 @@ class SimulationService:
                 "message": "Session not found"
             }
 
-        engine_result = runtime["engine"].start()
+        engine_result = runtime.engine.start()
 
         new_status = (
             "running" if engine_result.get("success") else "error"
@@ -298,7 +307,7 @@ class SimulationService:
                 "message": "Session not found"
             }
 
-        result = runtime["engine"].pause()
+        result = runtime.engine.pause()
 
         if result.get("success"):
             self._update_session_status(session_id, "paused")
@@ -316,7 +325,7 @@ class SimulationService:
                 "message": "Session not found"
             }
 
-        result = runtime["engine"].resume()
+        result = runtime.engine.resume()
 
         if result.get("success"):
             self._update_session_status(session_id, "running")
@@ -334,12 +343,12 @@ class SimulationService:
                 "message": "Session not found"
             }
 
-        result = runtime["engine"].reset()
+        result = runtime.engine.reset()
 
         if result.get("success"):
             new_status = (
                 "ready"
-                if runtime["engine"].loaded_firmware
+                if runtime.engine.loaded_firmware
                 else "created"
             )
             self._update_session_status(session_id, new_status)
@@ -357,7 +366,7 @@ class SimulationService:
                 "message": "Session not found"
             }
 
-        engine_result = runtime["engine"].stop()
+        engine_result = runtime.engine.stop()
 
         if engine_result.get("success"):
             self._update_session_status(session_id, "stopped")
@@ -376,9 +385,16 @@ class SimulationService:
             return None
 
         return {
-            "engine": runtime["engine"].get_cpu_state(),
+            "engine": runtime.engine.get_cpu_state(),
             "hardware": self._get_hardware_status(runtime)
         }
 
     def get_session_events(self, session_id):
         return self.session_manager.get_session_events(session_id)
+
+
+
+
+
+
+
