@@ -14,10 +14,11 @@ from app.websocket.websocket_router import websocket_manager
 
 class SimulationService:
 
-    def __init__(self):
+    def __init__(self, engine_factory=None):
         self.session_manager = SessionManager()
         self.runtimes = {}
         self.qemu_process_manager = QemuProcessManager()
+        self.engine_factory = engine_factory
 
     def create_session(self, config=None):
         config = config or {}
@@ -37,11 +38,7 @@ class SimulationService:
 
         self.runtimes[session_id] = RuntimeModel(
             event_manager=event_manager,
-            engine=FakeEngineAdapter(
-                event_manager,
-                startup_failure=startup_failure,
-                session_id=session_id
-            ),
+            engine=self._create_engine(event_manager, startup_failure, session_id),
             hardware=FakeHardwareAdapter()
         )
 
@@ -403,3 +400,16 @@ class SimulationService:
 
 
 
+    def _create_engine(self, event_manager, startup_failure, session_id):
+        if self.engine_factory is not None:
+            return self.engine_factory(
+                event_manager=event_manager,
+                startup_failure=startup_failure,
+                session_id=session_id
+            )
+
+        return FakeEngineAdapter(
+            event_manager,
+            startup_failure=startup_failure,
+            session_id=session_id
+        )

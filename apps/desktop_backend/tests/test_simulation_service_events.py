@@ -1,4 +1,6 @@
 import asyncio
+from unittest.mock import Mock
+from app.engine.engine_interface import EngineInterface
 from app.services.simulation_service import SimulationService
 from app.validation.schema_validator import SchemaValidator
 
@@ -79,3 +81,23 @@ def test_failed_start_emits_error_event():
 
     session_state = service.get_session(session_id)
     assert session_state["status"] == "error"
+
+
+def test_custom_engine_factory_injection():
+    custom_engine = Mock(spec=EngineInterface)
+    factory_calls = []
+
+    def custom_factory(**kwargs):
+        factory_calls.append(kwargs)
+        return custom_engine
+
+    service = SimulationService(engine_factory=custom_factory)
+    session = service.create_session()
+    session_id = session["session_id"]
+
+    runtime = service.get_runtime(session_id)
+
+    assert runtime.engine is custom_engine
+    assert len(factory_calls) == 1
+    assert factory_calls[0]["session_id"] == session_id
+    assert factory_calls[0]["event_manager"] is runtime.event_manager
