@@ -7,6 +7,8 @@ from app.services.event_manager import EventManager
 from app.sessions.session_manager import SessionManager
 from app.models.runtime import RuntimeModel
 from app.models.gpio import GPIOStateModel
+from app.models.cpu_state import CPUStateModel
+from app.models.hardware_state import HardwareStateModel
 from app.websocket.websocket_router import websocket_manager
 
 
@@ -104,10 +106,10 @@ class SimulationService:
 
         engine_hardware = runtime.engine.get_hardware_state()
 
-        validated_gpio = GPIOStateModel.model_validate(
-            engine_hardware["gpio"]
+        validated_hardware = HardwareStateModel.model_validate(
+            engine_hardware
         )
-        engine_hardware["gpio"] = validated_gpio.model_dump(
+        engine_hardware = validated_hardware.model_dump(
             mode="json"
         )
 
@@ -384,8 +386,11 @@ class SimulationService:
         if runtime is None:
             return None
 
+        cpu_state = runtime.engine.get_cpu_state()
+        validated_cpu_state = CPUStateModel.model_validate(cpu_state)
+
         return {
-            "engine": runtime.engine.get_cpu_state(),
+            "engine": validated_cpu_state.model_dump(mode="json"),
             "hardware": self._get_hardware_status(runtime)
         }
 
