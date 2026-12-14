@@ -242,7 +242,8 @@ class _HardwarePageState extends State<HardwarePage> {
                 child: Image.asset(
                   _boardImage,
                   fit: BoxFit.contain,
-                  errorBuilder: (_, __, ___) => const SizedBox.shrink(),
+                  errorBuilder: (context, error, stackTrace) =>
+                      const SizedBox.shrink(),
                 ),
               ),
             ),
