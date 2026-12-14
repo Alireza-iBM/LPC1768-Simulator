@@ -89,5 +89,15 @@ GitHub Actions (`.github/workflows/ci.yml`) runs both suites on every push.
   implemented and are not presented as working.
 - ESP8266 support means UART1 communication and visualization only.
 
+## About the previous QEMU/FastAPI scaffolding
+
+This repository previously held an in-progress QEMU + FastAPI scaffolding
+(`apps/`, `engine/`, `protocol/`, `docs/`, `firmware/`, `tools/mock_server/`).
+That architecture was superseded: the handoff documents in
+`LPC1768-Simulator-Agent-Handoff/` select the existing Unicorn/Flask engine,
+and the completed OM11043 simulator described above is the current product.
+The scaffolding is removed in this branch and remains available in Git
+history and in the archived prompt files under `original_prompts/`.
+
 See `LPC1768-Simulator-Agent-Handoff/AGENT_INSTRUCTIONS.md` and
 `docs/hardware/` in the Flutter project for the full contracts.
