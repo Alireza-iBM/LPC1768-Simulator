@@ -48,10 +48,12 @@ GitHub Actions (`.github/workflows/ci.yml`) runs both suites on every push.
 
 ## Project page
 
-`index.html` at the repository root is a static overview of the project: what
-the simulator implements, an explorer for the verified DIP pin mappings, and the
-local run instructions. It needs no build step and is what the web preview
-serves.
+`index.html` at the repository root is the web version of the app's
+interface: the same navigation rail, dashboard, hardware page with the board
+photograph and the verified DIP pin explorer, and the remaining pages with the
+app's layout. The palette and interface-mode switches work on the page itself;
+firmware execution stays in the desktop app. It needs no build step and is what
+the web preview serves.
 
 ## What is implemented (backend-tested)
 
