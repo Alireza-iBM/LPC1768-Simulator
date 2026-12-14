@@ -1,0 +1,362 @@
+diff --git a/simulator/engine.py b/simulator/engine.py
+index cdc4912..a500290 100644
+--- a/simulator/engine.py
++++ b/simulator/engine.py
+@@ -18,6 +18,7 @@ from unicorn.arm_const import (UC_ARM_REG_SP, UC_ARM_REG_PC, UC_ARM_REG_LR,
+     UC_ARM_REG_R2, UC_ARM_REG_R3, UC_ARM_REG_R12, UC_ARM_REG_IPSR)
+ 
+ from .board import Board
++from .mbed_board import MbedBoard
+ from .displays import LCD, SevenSegment
+ from .adc import ADCPeripheral
+ from .systick import SysTick
+@@ -44,7 +45,14 @@ class Machine:
+     TIMERS = {0x40004000: (1, 1), 0x40008000: (2, 2),
+               0x40090000: (3, 22), 0x40094000: (4, 23)}
+ 
+-    def __init__(self, hex_text: str, *, realtime=False, clock_ns=None):
++    def __init__(
++    self,
++    hex_text: str,
++    *,
++    realtime=False,
++    clock_ns=None,
++    board_model="als",
++):
+         self.hex_text = hex_text
+         self.realtime = realtime
+         self._clock_ns = clock_ns or time.perf_counter_ns
+@@ -73,7 +81,14 @@ class Machine:
+         self.adc_last = [0] * 8
+         self.adc_global = 0
+         self.pwm_latched = {i: 0 for i in range(7)}
+-        self.board = Board(self)
++        if board_model == "als":
++            self.board = Board(self)
++        elif board_model == "om11043":
++            self.board = MbedBoard(self)
++        else:
++            raise ValueError(f"Unsupported board model: {board_model}")
++
++        self.board_model = board_model
+         self.adc = ADCPeripheral(self)
+         self.systick = SysTick(self)
+         from .uart import UARTPeripheral
+@@ -208,6 +223,8 @@ class Machine:
+     def observe(self):
+         if self.realtime:
+             self._tick_timers_now()
++        if self.board_model == "om11043":
++            return
+         signals = self.board.signals()
+         powered = self.board.jumpers['JP16'] == 'closed'
+         lcd_connected = all(f'LCD{i}' in signals for i in range(4))
+@@ -719,26 +736,105 @@ class Machine:
+             self.error = f'Firmware execution failed at PC 0x{self.uc.reg_read(UC_ARM_REG_PC):08X}: {e}'
+             raise FirmwareError(self.error) from e
+ 
++
++
+     def snapshot(self):
++        # Native mbed NXP LPC1768 OM11043 board
++        if self.board_model == "om11043":
++            gpio = []
++
++            for port in range(5):
++                gpio.append({
++                    "port": port,
++                    "direction": f"0x{self.gpio[port].direction:08X}",
++                    "latch": f"0x{self.gpio[port].latch:08X}",
++                    "value": f"0x{self.gpio_value(port):08X}",
++                })
++
++            leds = []
++
++            for led in self.board.led_pins():
++                port = led["port"]
++                pin = led["pin"]
++                output = self.pin_output(port, pin)
++
++                leds.append({
++                    **led,
++                    "output": output,
++                    "on": None,
++                })
++
++            return {
++                "boardModel": self.board_model,
++                "boardName": self.board.name,
++                "leds": leds,
++                "gpio": gpio,
++                "ticks": self.ticks,
++                "elapsedSeconds": self.elapsed_ns / 1_000_000_000,
++                "gpioEvents": self.gpio_events,
++                "interrupts": self.irq_count,
++                "pc": f"0x{self.uc.reg_read(UC_ARM_REG_PC):08X}",
++                "warnings": self.board.warnings[:],
++                "error": self.error,
++            }
++
++        # Original ALS trainer board implementation
+         signals = self.board.signals()
+-        segments = self.seven.patterns(self.elapsed_ns if self.realtime else self.ticks,
+-                                      dwell_tick=self.ticks)
+-        if not (self.board.has_signal_connection('SEG') and self.board.has_signal_connection('DIG')):
+-            segments = [0]*4
++
++        segments = self.seven.patterns(
++            self.elapsed_ns if self.realtime else self.ticks,
++            dwell_tick=self.ticks,
++        )
++
++        if not (
++            self.board.has_signal_connection("SEG")
++            and self.board.has_signal_connection("DIG")
++        ):
++            segments = [0] * 4
++
+         pwm = 0.0
++
+         for group in self.board.groups():
+-            if 'PWM_LED' in group:
+-                pwm = self.pwm_duty() if 'P1.23' in group else float(signals.get('PWM_LED',0))
+-                if 'P1.23' in group and self.function(1,23) == 0:
+-                    pwm = float(signals.get('PWM_LED',0))
+-        return {'leds':[bool(signals.get(f'LED{i}',0)) for i in range(8)],
+-                'lcd':self.lcd.lines(self.board.jumpers['JP16'] == 'closed'),
+-                'segments':segments,'pwm':pwm,'cables':self.board.cables[:],
+-                **self.board.wiring_snapshot(signals),
+-                'jumpers':dict(self.board.jumpers),'pots':dict(self.board.pots),
+-                'keys':sorted(self.board.keys),'sw2':self.board.sw2,'sw2Pin':self.board.sw2_pin,
+-                'ticks':self.ticks,'elapsedSeconds':self.elapsed_ns / 1_000_000_000,
+-                'gpioEvents':self.gpio_events,'lcdEdges':self.lcd.edges,
+-                'interrupts':self.irq_count,'pc':f'0x{self.uc.reg_read(UC_ARM_REG_PC):08X}',
+-                'warnings':self.board.warnings[:], 'error':self.error,
+-                'gpio':[{'direction':f'0x{g.direction:08X}','latch':f'0x{g.latch:08X}'} for g in self.gpio]}
++            if "PWM_LED" in group:
++                pwm = (
++                    self.pwm_duty()
++                    if "P1.23" in group
++                    else float(signals.get("PWM_LED", 0))
++                )
++
++                if "P1.23" in group and self.function(1, 23) == 0:
++                    pwm = float(signals.get("PWM_LED", 0))
++
++        return {
++            "leds": [
++                bool(signals.get(f"LED{i}", 0))
++                for i in range(8)
++            ],
++            "lcd": self.lcd.lines(
++                self.board.jumpers["JP16"] == "closed"
++            ),
++            "segments": segments,
++            "pwm": pwm,
++            "cables": self.board.cables[:],
++            **self.board.wiring_snapshot(signals),
++            "jumpers": dict(self.board.jumpers),
++            "pots": dict(self.board.pots),
++            "keys": sorted(self.board.keys),
++            "sw2": self.board.sw2,
++            "sw2Pin": self.board.sw2_pin,
++            "ticks": self.ticks,
++            "elapsedSeconds": self.elapsed_ns / 1_000_000_000,
++            "gpioEvents": self.gpio_events,
++            "lcdEdges": self.lcd.edges,
++            "interrupts": self.irq_count,
++            "pc": f"0x{self.uc.reg_read(UC_ARM_REG_PC):08X}",
++            "warnings": self.board.warnings[:],
++            "error": self.error,
++            "gpio": [
++                {
++                    "direction": f"0x{g.direction:08X}",
++                    "latch": f"0x{g.latch:08X}",
++                }
++                for g in self.gpio
++            ],
++        }
+diff --git a/simulator/runtime.py b/simulator/runtime.py
+index 1c92e54..6a239d1 100644
+--- a/simulator/runtime.py
++++ b/simulator/runtime.py
+@@ -15,23 +15,46 @@ CATALOG = json.loads((ROOT / 'examples/catalog.json').read_text(encoding='utf-8'
+ 
+ 
+ class Runtime:
+-    def __init__(self, start_worker=True, *, realtime=None):
++    def __init__(
++        self,
++        start_worker=True,
++        *,
++        realtime=None,
++        board_model="als",
++    ):
+         self.lock = threading.RLock()
+         self.wake = threading.Event()
+         self.closed = threading.Event()
+         self.realtime = start_worker if realtime is None else realtime
+-        self.machine = Machine((ROOT / 'examples/idle.hex').read_text(), realtime=self.realtime)
++
++        if board_model not in ("als", "om11043"):
++            raise ValueError(f"Unsupported board model: {board_model}")
++
++        self.board_model = board_model
++
++        self.machine = Machine(
++            (ROOT / "examples/idle.hex").read_text(),
++            realtime=self.realtime,
++            board_model=self.board_model,
++        )
++
+         self.debugger = Debugger(self.machine)
+         self.loaded = False
+-        self.status = 'empty'
+-        self.name = 'No firmware loaded'
+-        self.diagnostics = 'Compile Embedded C or upload an Intel HEX file.'
++        self.status = "empty"
++        self.name = "No firmware loaded"
++        self.diagnostics = "Compile Embedded C or upload an Intel HEX file."
+         self.compiler = Compiler()
+         self.thread = None
++
+         if start_worker:
+-            self.thread = threading.Thread(target=self._worker, name='lpc1768-cpu', daemon=True)
++            self.thread = threading.Thread(
++                target=self._worker,
++                name="lpc1768-cpu",
++                daemon=True,
++            )
+             self.thread.start()
+ 
++
+     def _worker(self):
+         while not self.closed.is_set():
+             self.wake.wait(.1)
+@@ -85,26 +108,33 @@ class Runtime:
+         if close is not None:
+             close()
+ 
++
+     def _replace(self, candidate):
+         previous = self.machine
+-        old = self.machine.board
+-        # Programming/reset restarts the MCU, not the separately powered LCD.
+-        # Retain DDRAM and 4-bit transaction phase until firmware reinitializes
+-        # the controller; observe below applies the reset GPIO signal levels.
+-        candidate.lcd = self.machine.lcd
+-        b = candidate.board
+-        b.cables = [c[:] for c in old.cables]
+-        b.wires = [w[:] for w in old.wires]
+-        b.jumpers = dict(old.jumpers)
+-        b.pots = dict(old.pots)
+-        b.sw2, b.sw2_pin = old.sw2, old.sw2_pin
+-        b.keys = set(old.keys)
++
++        if self.board_model == "als":
++            old = previous.board
++            b = candidate.board
++
++            # Preserve ALS trainer board state.
++            candidate.lcd = previous.lcd
++            b.cables = [c[:] for c in old.cables]
++            b.wires = [w[:] for w in old.wires]
++            b.jumpers = dict(old.jumpers)
++            b.pots = dict(old.pots)
++            b.sw2, b.sw2_pin = old.sw2, old.sw2_pin
++            b.keys = set(old.keys)
++
+         candidate.observe()
+         self.machine = candidate
+         self._dispose(previous)
+ 
+     def load(self, text, name='Uploaded HEX', diagnostics='HEX loaded and validated.', *, elf: bytes = b''):
+-        candidate = Machine(text, realtime=self.realtime) # validation is atomic
++        candidate = Machine(
++    text,
++    realtime=self.realtime,
++    board_model=self.board_model,
++) # validation is atomic
+         try:
+             debugger = Debugger(candidate, elf)
+         except Exception:
+@@ -144,7 +174,13 @@ class Runtime:
+             elif action in ('stop','reset'):
+                 running = self.status == 'running' and action == 'reset'
+                 self.machine.pause_clock()
+-                self._replace(Machine(self.machine.hex_text, realtime=self.realtime))
++                self._replace(
++    Machine(
++        self.machine.hex_text,
++        realtime=self.realtime,
++        board_model=self.board_model,
++    )
++)
+                 self.debugger.attach(self.machine)
+                 self.status = 'running' if running else ('ready' if self.loaded else 'empty')
+                 self.diagnostics = 'MCU reset. Ribbon cables, patch wires and jumper settings retained.'
+@@ -204,6 +240,10 @@ class Runtime:
+             return {'state': self.snapshot(), 'debug': debug}
+ 
+     def physical(self, data):
++        if self.board_model != "als":
++            raise ValueError(
++                "Physical controls are not available for the OM11043 board."
++            )
+         with self.lock:
+             b = self.machine.board
+             action = data.get('action')
+@@ -252,6 +292,10 @@ class Runtime:
+             return self.snapshot()
+ 
+     def check(self, exercise):
++        if self.board_model != "als":
++            raise ValueError(
++                "Exercise checks currently support the ALS trainer board only."
++            )
+         spec = next((e for e in CATALOG if e['id'] == exercise),None)
+         if not spec:
+             raise ValueError('Unknown exercise.')
+diff --git a/simulator/server.py b/simulator/server.py
+index 251ca9b..e5f4f61 100644
+--- a/simulator/server.py
++++ b/simulator/server.py
+@@ -16,7 +16,9 @@ def create_app(runtime=None):
+     app = Flask(__name__, static_folder=None)
+     app.json.sort_keys = False
+     app.config['MAX_CONTENT_LENGTH'] = 3_500_000
+-    rt = runtime or Runtime()
++    rt = runtime or Runtime(
++        board_model=os.environ.get("LPC_BOARD_MODEL", "als")
++    )
+     app.extensions['runtime'] = rt
+     if runtime is None:
+         atexit.register(rt.close)
+@@ -46,10 +48,23 @@ def create_app(runtime=None):
+ 
+     @app.get('/api/info')
+     def info():
+-        return jsonify(board=MAPPING,compiler=rt.compiler.info(),exercises=CATALOG,
+-                       backend='Unicorn 2.1.4 / Cortex-M3',
+-                       timing='Real elapsed time for timers/PWM; host-limited CPU' if rt.realtime
+-                       else 'Deterministic instruction ticks (offline)')
++        board_mapping = (
++            rt.machine.board.mapping
++            if rt.board_model == "om11043"
++            else MAPPING
++        )
++
++        return jsonify(
++            board=board_mapping,
++            compiler=rt.compiler.info(),
++            exercises=CATALOG,
++            backend='Unicorn 2.1.4 / Cortex-M3',
++            timing=(
++                'Real elapsed time for timers/PWM; host-limited CPU'
++                if rt.realtime
++                else 'Deterministic instruction ticks (offline)'
++            )
++        )
+ 
+     @app.get('/api/state')
+     def state():
