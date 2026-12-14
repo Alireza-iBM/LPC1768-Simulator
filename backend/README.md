@@ -1,63 +1,64 @@
-# LPC1768 Virtual Embedded Systems Lab
+# Simulator backend
 
-A local simulator of the ALS-SDA-ARMCTXM3-01 board for Labs 6–11. Run real
-Cortex-M3 firmware with Unicorn, connect ribbon cables and jumpers, and experiment
-with LEDs, switches, LCD, keypad, seven-segment displays, ADC and PWM.
+The simulation engine for this project: a Cortex-M3 board model running on
+Unicorn, a Flask API on loopback, and a small Zig toolchain for compiling
+Cortex-M3 firmware. The Flutter desktop app in `../app` starts this backend
+and renders what it reports.
 
-## Screenshots
+## Requirements
 
-| Interactive board | C editor |
-| --- | --- |
-| ![Virtual board with connectors, jumpers and peripherals](docs/screenshots/board.png) | ![C editor with line numbers, compile and execution controls](docs/screenshots/ide.png) |
-
-## Build and run
-
-Requires **uv**, **Python 3.11–3.13** and **Bun**. The locked Zig/LLVM package
-compiles Cortex-M3 firmware on Linux, macOS and Windows. Keil is optional;
-existing Keil ARM5 installations can still be selected with `LPC_COMPILER=keil`
-and `KEIL_ARM_ROOT`. Clang/LLD and Arm GCC are additional optional backends.
+Python 3.11–3.13 with the packages in `requirements.txt`, plus the bundled
+Zig compiler (`LPC_COMPILER=zig`, the default). Keil, Clang/LLD and Arm GCC
+are optional additional compiler backends (`LPC_COMPILER=keil` with
+`KEIL_ARM_ROOT`, and so on).
 
 ```sh
-uv sync --frozen
-bun install --frozen-lockfile
-bun run build
-uv run python -m simulator.server
+pip install -r requirements.txt
+python -m simulator.server
 ```
 
-Open **http://127.0.0.1:8765**. On Windows, `start.bat` synchronizes missing
-Python dependencies and builds the frontend if needed. `stop.bat` stops a
-service launched that way. Compilation uses temporary output directories;
-no separately installed host compiler is needed for the default Zig backend.
-The checked-in ARM target libraries have pinned manifests and regeneration tools.
-See [native runtime setup](docs/NATIVE_RUNTIME.md).
+The server listens on `http://127.0.0.1:8765` (`LPC_LAB_PORT` changes the
+port).
 
-Choose a lab, write or upload C/HEX in **IDE**, and connect the required cables
-and jumpers on **Board** before running. See the [usage and wiring guide](docs/USAGE.md).
+## Board models
 
-## Development and checks
+Two board models share one engine:
 
-Develop in an isolated checkout with its own environment and build output.
-Use port **8879** and set `LPC_LAB_URL=http://127.0.0.1:8879` for browser checks;
-do not run tests against the practice session on port 8765. On Windows,
-`start-isolated.bat` and `test-isolated.bat` set the development port.
+- `als` (default): the ALS-SDA-ARMCTXM3-01 lab trainer used by the course
+  labs — ribbon cables, patch wires, jumpers, switches, pots, LCD,
+  seven-segment display, ADC and PWM.
+- `om11043`: the mbed NXP LPC1768 board — four onboard LEDs, the verified
+  DIP GPIO mapping and the UART1 serial bridge.
+
+Select one with `LPC_BOARD_MODEL=om11043`. The app sets this automatically.
+Board-specific routes (`/api/physical`, `/api/check`, `/api/uart/*`) reject
+the model they were not written for.
+
+## API
+
+- `GET /api/info` — board identity, DIP mapping, exercise catalog, compiler
+  information.
+- `GET /api/state` — authoritative snapshot: status, PC, ticks, GPIO ports,
+  onboard LEDs, UART1 FIFO counters.
+- `POST /api/compile`, `POST /api/firmware`, `POST /api/control`,
+  `POST /api/debug` — compile C, upload Intel HEX, run/pause/reset, debug.
+- `POST /api/uart/receive`, `POST /api/uart/transmit/read` — the UART1 byte
+  bridge (16-byte RX FIFO, drained TX).
+
+## Tests
 
 ```sh
-uv run python -m pytest -ra
-bun run build
+python -m pytest -q -ra
 ```
 
-Functional tests cover compiled firmware, GPIO and wiring, timers, ADC, PWM,
-SysTick, debugging, error recovery and resource disposal. The host-dependent
-millisecond throughput benchmark is retained as an explicit performance run,
-with its current failure documented in [functional timing and host throughput](docs/REALTIME_PERFORMANCE.md).
-Windows/macOS CI is defined; a local Linux result does not certify those hosts.
-Frozen application packaging is deferred from this source contribution.
+The suite covers compiled firmware execution, GPIO and wiring, timers, ADC,
+PWM, SysTick, debugging, the UART1 bridge, error recovery and resource
+disposal. `LPC_COMPILER=zig` is what CI uses.
 
 ## Scope
 
 Timers, PWM and ADC use modeled peripheral timing; CPU execution and software
-delays depend on host speed. This is a tested digital subset, not a cycle-accurate
-or complete LPC1768 replacement. No physical-board equivalence is claimed.
-
-[Lab coverage](docs/LAB_COVERAGE.md) · [Hardware specification](HARDWARE_SPEC.md) ·
-[Test report](TEST_REPORT.md) · [Known limitations](HARDWARE_FIDELITY_GAPS.md)
+delays depend on host speed. This is a tested digital subset, not a
+cycle-accurate or complete LPC1768 replacement, and no physical-board
+equivalence is claimed. The reference firmware corpus under `fixtures/` and
+`examples/` comes from the upstream course material.

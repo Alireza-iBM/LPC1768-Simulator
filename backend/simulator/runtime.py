@@ -292,7 +292,6 @@ class Runtime:
             return {'ok':not issues,'issues':issues,'highlight':sorted(highlight)}
 
     def uart1_receive(self, data):
-        """External serial device sends bytes into the OM11043 UART1 RX FIFO."""
         if self.board_model != 'om11043':
             raise ValueError('UART1 is available on the OM11043 board only.')
         if not isinstance(data, dict):
@@ -303,7 +302,6 @@ class Runtime:
             return {**self.snapshot(), 'accepted': accepted, 'dropped': dropped}
 
     def uart1_transmit(self):
-        """Return and clear the bytes the OM11043 firmware transmitted on UART1."""
         if self.board_model != 'om11043':
             raise ValueError('UART1 is available on the OM11043 board only.')
         with self.lock:
@@ -317,7 +315,6 @@ class Runtime:
 
 
 def _uart1_payload(data):
-    """Accept plain text or base64 bytes for the UART1 bridge."""
     import base64
     import binascii
 

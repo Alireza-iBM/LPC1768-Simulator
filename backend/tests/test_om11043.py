@@ -106,7 +106,6 @@ UART1_BASE = 0x40010000
 
 
 def test_om11043_uart1_api_roundtrip(rt, client):
-    # External serial device -> MCU RX FIFO through the API.
     response = client.post('/api/uart/receive', json={'text': 'AT\r\n'})
 
     assert response.status_code == 200
@@ -114,14 +113,12 @@ def test_om11043_uart1_api_roundtrip(rt, client):
     assert response.json['dropped'] == 0
     assert response.json['uart1']['rxCount'] == 4
 
-    # Firmware polls RBR and LSR.
     assert rt.machine.read_word(UART1_BASE) == ord('A')
-    assert rt.machine.read_word(UART1_BASE + 0x14) == 0x61  # THRE|TEMT|DR
+    assert rt.machine.read_word(UART1_BASE + 0x14) == 0x61
     for expected in 'T\r\n':
         assert rt.machine.read_word(UART1_BASE) == ord(expected)
-    assert rt.machine.read_word(UART1_BASE + 0x14) == 0x60  # FIFO empty
+    assert rt.machine.read_word(UART1_BASE + 0x14) == 0x60
 
-    # Firmware -> external serial device through the API.
     rt.machine.write_word(UART1_BASE, ord('O'))
     response = client.post('/api/uart/transmit/read')
 

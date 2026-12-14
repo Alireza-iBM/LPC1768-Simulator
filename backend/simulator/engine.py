@@ -218,8 +218,6 @@ class Machine:
     def observe(self):
         if self.realtime:
             self._tick_timers_now()
-        # The OM11043 mbed board has no trainer LCD, seven-segment display or
-        # SW2 signal graph; its onboard LEDs are read directly from GPIO.
         if self.board_model == 'om11043':
             return
         signals = self.board.signals()
@@ -735,7 +733,6 @@ class Machine:
             raise FirmwareError(self.error) from e
 
     def snapshot(self):
-        # Native mbed NXP LPC1768 OM11043 board
         if self.board_model == 'om11043':
             gpio = []
             for port in range(5):
@@ -751,7 +748,6 @@ class Machine:
                 leds.append({
                     **led,
                     'output': output,
-                    # Active polarity is unverified; the UI must not guess.
                     'on': None,
                 })
             return {'boardModel': self.board_model, 'boardName': self.board.name,
@@ -762,7 +758,6 @@ class Machine:
                     'pc': f'0x{self.uc.reg_read(UC_ARM_REG_PC):08X}',
                     'warnings': self.board.warnings[:], 'error': self.error}
 
-        # Original ALS trainer board implementation
         signals = self.board.signals()
         segments = self.seven.patterns(self.elapsed_ns if self.realtime else self.ticks,
                                       dwell_tick=self.ticks)
