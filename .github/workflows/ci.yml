@@ -22,6 +22,8 @@ jobs:
         run: pip install -r requirements.txt
       - name: Run backend test suite
         run: python -m pytest -q -ra
+        env:
+          LPC_COMPILER: zig
 
   flutter:
     runs-on: ubuntu-latest
