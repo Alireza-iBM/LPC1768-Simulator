@@ -3,7 +3,9 @@ import 'dart:io';
 
 import '../backend/backend_api.dart';
 import '../backend/backend_controller.dart';
+import '../models/build_result_model.dart';
 import '../models/simulation_model.dart';
+import 'build_repository.dart';
 
 abstract class SimulationRepository {
   Future<SimulationModel> startSimulation({

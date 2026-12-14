@@ -74,7 +74,7 @@ class _HardwarePageState extends State<HardwarePage> {
 
   BoardSnapshot get _snapshot => _backend.board;
 
-  Future<void> _run(Future<Map<String, dynamic>> Function() action) async {
+  Future<void> _run(Future<void> Function() action) async {
     if (_busy) {
       return;
     }

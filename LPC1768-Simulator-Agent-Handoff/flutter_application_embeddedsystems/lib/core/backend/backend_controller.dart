@@ -418,7 +418,7 @@ class BoardLed {
 
 /// Launches the Python Flask backend as a supervised child process.
 class BackendProcess {
-  const BackendProcess._(
+  BackendProcess._(
     this._process,
     this.backendDirectory,
     this.executable, {

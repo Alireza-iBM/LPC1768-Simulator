@@ -145,7 +145,7 @@ class _BackendShell extends StatelessWidget {
             Expanded(
               child: DashboardPage(
                 onThemeToggle: onThemeToggle,
-                isDarkMode: isDark,
+                isDarkMode: isDarkMode,
                 selectedPalette: selectedPalette,
                 onPaletteSelected: onPaletteSelected,
               ),

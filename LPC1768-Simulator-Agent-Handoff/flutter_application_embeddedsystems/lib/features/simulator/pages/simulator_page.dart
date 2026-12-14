@@ -318,7 +318,7 @@ class _SimulatorPageState extends State<SimulatorPage> {
                 SizedBox(
                   width: 360,
                   child: DropdownButtonFormField<String>(
-                    value: _selectedExample,
+                    initialValue: _selectedExample,
                     decoration: const InputDecoration(
                       labelText: 'Reference example',
                       border: OutlineInputBorder(),
