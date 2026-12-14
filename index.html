@@ -1,0 +1,257 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LPC1768 OM11043 Simulator</title>
+<style>
+  :root {
+    color-scheme: dark;
+    --bg: #0b1120;
+    --surface: #151c2c;
+    --surface-2: #1d2940;
+    --border: #263248;
+    --primary: #4f8cff;
+    --text: #f8fafc;
+    --muted: #94a3b8;
+    --ok: #34d399;
+    --warn: #fbbf24;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font: 16px/1.6 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  }
+  a { color: var(--primary); }
+  .wrap { max-width: 1080px; margin: 0 auto; padding: 32px 24px 72px; }
+  header.hero {
+    display: grid;
+    gap: 28px;
+    grid-template-columns: 1.1fr 0.9fr;
+    align-items: center;
+    padding: 24px 0 8px;
+  }
+  .eyebrow { color: var(--primary); font-weight: 600; letter-spacing: .08em; text-transform: uppercase; font-size: 12px; }
+  h1 { font-size: clamp(28px, 4vw, 40px); line-height: 1.15; margin: 8px 0 12px; }
+  .lead { color: var(--muted); margin: 0 0 20px; }
+  .pill {
+    display: inline-block; padding: 6px 12px; border-radius: 999px;
+    border: 1px solid var(--border); background: var(--surface);
+    color: var(--muted); font-size: 13px; margin: 0 8px 8px 0;
+  }
+  .hero img {
+    width: 100%; border-radius: 16px; border: 1px solid var(--border);
+    background: var(--surface); display: block;
+  }
+  h2 { font-size: 22px; margin: 44px 0 14px; }
+  p { color: var(--muted); }
+  .grid { display: grid; gap: 16px; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); }
+  .card {
+    background: var(--surface); border: 1px solid var(--border);
+    border-radius: 14px; padding: 18px 20px;
+  }
+  .card h3 { margin: 0 0 6px; font-size: 16px; }
+  .card p { margin: 0; font-size: 14px; }
+  pre {
+    background: var(--surface); border: 1px solid var(--border);
+    border-radius: 14px; padding: 18px 20px; overflow-x: auto;
+    color: var(--text); font-size: 14px; line-height: 1.5;
+  }
+  code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+  .explorer { display: grid; gap: 20px; grid-template-columns: 1.4fr 1fr; }
+  .pins { display: grid; grid-template-columns: repeat(auto-fill, minmax(56px, 1fr)); gap: 8px; }
+  .pin {
+    border: 1px solid var(--border); background: var(--surface);
+    color: var(--text); border-radius: 10px; padding: 10px 6px;
+    font: 13px/1.2 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    cursor: pointer; text-align: center;
+  }
+  .pin.known { border-color: #2f4a76; }
+  .pin:hover { background: var(--surface-2); }
+  .pin[aria-pressed="true"] { outline: 2px solid var(--primary); outline-offset: 1px; }
+  .details {
+    background: var(--surface-2); border: 1px solid var(--border);
+    border-radius: 14px; padding: 18px 20px; min-height: 150px;
+  }
+  .details .pin-name { font-size: 26px; font-weight: 700; margin: 0 0 6px; }
+  .details .pin-gpio { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; color: var(--primary); margin: 0 0 10px; }
+  .details p { margin: 0; font-size: 14px; }
+  .leds { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; margin-top: 16px; }
+  .led {
+    background: var(--surface); border: 1px solid var(--border);
+    border-radius: 12px; padding: 14px 16px; font-size: 14px;
+  }
+  .led strong { display: block; font-size: 16px; }
+  .led span { color: var(--primary); font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+  .note {
+    border-left: 3px solid var(--warn); background: var(--surface);
+    border-radius: 0 12px 12px 0; padding: 14px 18px; margin-top: 14px;
+  }
+  .note p { margin: 0; }
+  ul { color: var(--muted); padding-left: 20px; }
+  li { margin: 4px 0; }
+  footer { margin-top: 56px; padding-top: 20px; border-top: 1px solid var(--border); color: var(--muted); font-size: 13px; }
+  @media (max-width: 820px) {
+    header.hero, .explorer { grid-template-columns: 1fr; }
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <header class="hero">
+    <div>
+      <div class="eyebrow">Student lab project</div>
+      <h1>LPC1768 OM11043 Simulator</h1>
+      <p class="lead">
+        A desktop simulator for the mbed NXP LPC1768 (OM11043) board. It runs
+        real Cortex-M3 firmware on a Unicorn-based engine, models the board's
+        GPIO and UART1, and shows everything in a Flutter application.
+      </p>
+      <div>
+        <span class="pill">Unicorn Cortex-M3</span>
+        <span class="pill">Flask API</span>
+        <span class="pill">Flutter desktop</span>
+        <span class="pill">UART1 / ESP8266</span>
+      </div>
+    </div>
+    <img src="app/assets/hardware/mbed_lpc1768/board_product_shot.png"
+         alt="mbed NXP LPC1768 board">
+  </header>
+
+  <h2>What it does</h2>
+  <div class="grid">
+    <div class="card">
+      <h3>Firmware execution</h3>
+      <p>Compile embedded C with the bundled Zig toolchain or load an Intel
+        HEX file, then run, pause and reset the Cortex-M3 core.</p>
+    </div>
+    <div class="card">
+      <h3>Board model</h3>
+      <p>Four onboard LEDs (P1.18, P1.20, P1.21, P1.23) and the 26 verified
+        DIP pin to GPIO mappings of the OM11043 board.</p>
+    </div>
+    <div class="card">
+      <h3>UART1 bridge</h3>
+      <p>A 16-byte RX FIFO connects the firmware to an external serial
+        device — the ESP8266 assignment — byte by byte.</p>
+    </div>
+    <div class="card">
+      <h3>Backend-driven UI</h3>
+      <p>The app starts the Python backend on loopback and renders only what
+        the backend reports, with a live status banner.</p>
+    </div>
+  </div>
+
+  <h2>DIP pinout explorer</h2>
+  <p>Select a pin to see the mapping the project has verified. Pins the
+  hardware mapping does not cover are shown as unverified.</p>
+  <div class="explorer">
+    <div class="pins" id="pins"></div>
+    <div>
+      <div class="details" id="details">
+        <p class="pin-name" id="pin-name">Select a pin</p>
+        <p class="pin-gpio" id="pin-gpio">&nbsp;</p>
+        <p id="pin-note">Pins 5–30 carry the verified GPIO mappings.</p>
+      </div>
+      <div class="leds">
+        <div class="led"><strong>LED1</strong><span>P1.18</span></div>
+        <div class="led"><strong>LED2</strong><span>P1.20</span></div>
+        <div class="led"><strong>LED3</strong><span>P1.21</span></div>
+        <div class="led"><strong>LED4</strong><span>P1.23</span></div>
+      </div>
+    </div>
+  </div>
+
+  <h2>How to run it locally</h2>
+  <p>The simulator is a desktop application: a Python backend and a Flutter
+  front end. Both are in this repository.</p>
+<pre><code># Backend (normally started by the app itself)
+cd backend
+pip install -r requirements.txt
+export LPC_BOARD_MODEL=om11043
+python -m simulator.server
+
+# Flutter desktop app
+cd app
+flutter pub get
+flutter run -d linux      # or -d windows</code></pre>
+
+  <h2>Scope and limitations</h2>
+  <div class="note">
+    <p>This is a tested digital subset of the board, not a cycle-accurate
+    replacement, and no physical-board equivalence is claimed.</p>
+  </div>
+  <ul>
+    <li>Onboard LED polarity is not verified, so the UI reports GPIO output
+      levels (0/1/unknown) rather than a physical on/off state.</li>
+    <li>UART1 is an instantaneous byte pipe; baud timing, framing and
+      interrupts are not modeled.</li>
+    <li>ADC, PWM, external circuits, Ethernet, Wi-Fi and Bluetooth are not
+      implemented and are never presented as working.</li>
+    <li>ESP8266 support means UART1 communication and visualization only.</li>
+    <li>CPU and memory pages of the app are visual placeholders while the
+      backend work continues.</li>
+  </ul>
+
+  <footer>
+    mbed NXP LPC1768 (OM11043) student lab simulator · backend: Unicorn
+    2.1.4 / Cortex-M3 · front end: Flutter.
+  </footer>
+</div>
+
+<script>
+  const mapping = {
+    5: "P0.9", 6: "P0.8", 7: "P0.7", 8: "P0.6", 9: "P0.0", 10: "P0.1",
+    11: "P0.18", 12: "P0.17", 13: "P0.15", 14: "P0.16", 15: "P0.23",
+    16: "P0.24", 17: "P0.25", 18: "P0.26", 19: "P1.30", 20: "P1.31",
+    21: "P2.5", 22: "P2.4", 23: "P2.3", 24: "P2.2", 25: "P2.1",
+    26: "P2.0", 27: "P0.11", 28: "P0.10", 29: "P0.5", 30: "P0.4"
+  };
+
+  const uart = { 13: "UART1 TX alternate function", 14: "UART1 RX alternate function" };
+  const leds = { "P1.18": "LED1", "P1.20": "LED2", "P1.21": "LED3", "P1.23": "LED4" };
+
+  const pins = document.getElementById('pins');
+  const name = document.getElementById('pin-name');
+  const gpioText = document.getElementById('pin-gpio');
+  const note = document.getElementById('pin-note');
+
+  function select(pin) {
+    const gpio = mapping[pin];
+    name.textContent = 'DIP pin ' + pin;
+    gpioText.textContent = gpio || 'unverified';
+
+    let noteText;
+    if (!gpio) {
+      noteText = 'This pin has no approved GPIO mapping in the project, so nothing is claimed about it.';
+    } else if (uart[pin]) {
+      noteText = uart[pin] + '. The ESP8266 uses TX into its RX and RX from its TX, with a common ground.';
+    } else if (leds[gpio]) {
+      noteText = 'Onboard ' + leds[gpio] + ', driven through a 220 ohm series resistor. Active polarity is not verified.';
+    } else {
+      noteText = 'GPIO pin available to the firmware on this board.';
+    }
+    note.textContent = noteText;
+
+    for (const button of pins.children) {
+      button.setAttribute('aria-pressed', button.dataset.pin === String(pin) ? 'true' : 'false');
+    }
+  }
+
+  for (let pin = 1; pin <= 40; pin++) {
+    const button = document.createElement('button');
+    button.className = mapping[pin] ? 'pin known' : 'pin';
+    button.dataset.pin = String(pin);
+    button.setAttribute('aria-pressed', 'false');
+    button.textContent = pin;
+    button.addEventListener('click', () => select(pin));
+    pins.appendChild(button);
+  }
+
+  select(13);
+</script>
+</body>
+</html>

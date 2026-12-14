@@ -46,6 +46,13 @@ flutter test
 
 GitHub Actions (`.github/workflows/ci.yml`) runs both suites on every push.
 
+## Project page
+
+`index.html` at the repository root is a static overview of the project: what
+the simulator implements, an explorer for the verified DIP pin mappings, and the
+local run instructions. It needs no build step and is what the web preview
+serves.
+
 ## What is implemented (backend-tested)
 
 - OM11043 board model: four onboard LEDs (P1.18/P1.20/P1.21/P1.23), 26
