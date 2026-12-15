@@ -80,8 +80,35 @@ the web preview serves.
   run/pause/reset and an unsupported-peripheral notice.
 - **Simulator page**: reference example loading, embedded C compilation,
   Intel HEX upload, run/pause/reset and backend status chips.
+- Dashboard: the System Status card shows the backend snapshot (CPU,
+  simulation state, loaded firmware, board model) instead of fixed values; the
+  recent-project list is labelled MOCK.
 - CPU/Memory/Logs/IDE pages are still the original mock UI and are not
   connected to the backend; treat them as visual placeholders.
+
+## UI–backend connection
+
+The Flutter app starts `python -m simulator.server` with
+`LPC_BOARD_MODEL=om11043` and `LPC_LAB_PORT` (default 8765), polls
+`/api/info` until it answers, then reads `/api/state` every 400 ms. Every
+action (`/api/compile`, `/api/firmware`, `/api/control`,
+`/api/uart/receive`, `/api/uart/transmit/read`) goes through the same client;
+the app keeps no hardware state of its own.
+
+Two contract tests guard that boundary:
+
+- `backend/tests/test_ui_contract.py` reads the routes out of
+  `app/lib/core/backend/backend_api.dart` and checks that the Flask app
+  serves each of them, that the `/api/info` and `/api/state` payloads contain
+  every field the app reads, and that the board mapping asset in
+  `app/assets/hardware/mbed_lpc1768/` equals the backend mapping.
+- `app/test/backend_api_test.dart` runs a loopback HTTP server that answers
+  like the backend and asserts the method, path and JSON body of every client
+  call, the error message surfacing, and the snapshot fields the pages render.
+
+The published `index.html` is the static interface model only; a browser page
+served over https cannot call `http://127.0.0.1:8765`, and the backend accepts
+same-origin loopback requests only.
 
 ## Known limitations
 
