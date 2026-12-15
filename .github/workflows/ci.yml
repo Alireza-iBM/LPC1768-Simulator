@@ -21,9 +21,12 @@ jobs:
       - name: Install backend requirements
         run: pip install -r requirements.txt
       - name: Run backend test suite
-        run: python -m pytest -q -ra
+        run: python -m pytest -q -ra | tee pytest.log
         env:
           LPC_COMPILER: zig
+      - name: Publish test summary
+        if: always()
+        run: if [ -f pytest.log ]; then tail -n 8 pytest.log >> "$GITHUB_STEP_SUMMARY"; fi
 
   flutter:
     runs-on: ubuntu-latest
@@ -40,4 +43,7 @@ jobs:
       - name: flutter analyze
         run: flutter analyze --no-fatal-infos
       - name: flutter test
-        run: flutter test
+        run: flutter test | tee flutter-test.log
+      - name: Publish test summary
+        if: always()
+        run: if [ -f flutter-test.log ]; then tail -n 8 flutter-test.log >> "$GITHUB_STEP_SUMMARY"; fi
