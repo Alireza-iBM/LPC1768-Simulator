@@ -15,7 +15,12 @@ enum BackendStatus {
 }
 
 class BackendController extends ChangeNotifier {
-  BackendController({this.host = '127.0.0.1', this.port = 8765});
+  BackendController({String? host, int? port})
+      : host = host ?? '127.0.0.1',
+        port =
+            port ??
+            int.tryParse(Platform.environment['LPC_LAB_PORT'] ?? '') ??
+            8765;
 
   final String host;
   final int port;
@@ -163,9 +168,12 @@ class BackendController extends ChangeNotifier {
     Future<Map<String, dynamic>> Function() action,
   ) async {
     final result = await action();
+    final next = result['state'] is Map<String, dynamic>
+        ? result['state'] as Map<String, dynamic>
+        : result;
 
-    if (result['state'] is Map<String, dynamic>) {
-      snapshot = result['state'] as Map<String, dynamic>;
+    if (next['boardModel'] is String && _stateChanged(next)) {
+      snapshot = next;
       notifyListeners();
     }
 
