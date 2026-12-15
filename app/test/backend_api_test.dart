@@ -87,6 +87,9 @@ void main() {
             'backend': 'Unicorn 2.1.4 / Cortex-M3',
           };
           break;
+        case '/api/state':
+          payload = om11043Snapshot();
+          break;
         case '/api/examples/lab6_blink':
           payload = {'source': 'int main(void) { return 0; }'};
           break;
