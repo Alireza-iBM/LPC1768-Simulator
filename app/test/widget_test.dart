@@ -8,4 +8,16 @@ void main() {
 
     expect(find.byType(LPC1768SimulatorApp), findsOneWidget);
   });
+
+  testWidgets('dashboard reports the disconnected backend', (
+    WidgetTester tester,
+  ) async {
+    await tester.pumpWidget(const LPC1768SimulatorApp());
+    await tester.pump();
+
+    expect(find.text('System Status'), findsOneWidget);
+    expect(find.text('Unavailable'), findsWidgets);
+    expect(find.text('Not Loaded'), findsNothing);
+    expect(find.text('Ready'), findsNothing);
+  });
 }

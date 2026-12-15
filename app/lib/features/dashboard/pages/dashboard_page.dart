@@ -1010,6 +1010,22 @@ class _SystemStatusCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final backend = AppDependenciesScope.of(context).backend;
+    final board = backend.board;
+    final ready = backend.isReady;
+
+    final (simulation, simulationStatus) = switch (board.status) {
+      'running' => ('Running', StatusType.success),
+      'paused' => ('Paused', StatusType.warning),
+      'error' => ('Error', StatusType.error),
+      _ => (ready ? 'Stopped' : 'Unavailable', StatusType.warning),
+    };
+
+    final (firmware, firmwareStatus) = !ready
+        ? ('Unavailable', StatusType.neutral)
+        : board.loaded
+            ? (board.firmwareName ?? 'Loaded', StatusType.success)
+            : ('Not Loaded', StatusType.neutral);
 
     return Card(
       child: Padding(
@@ -1028,21 +1044,23 @@ class _SystemStatusCard extends StatelessWidget {
                   Expanded(
                     child: Row(
                       children: [
-                        const Expanded(
+                        Expanded(
                           child: _StatusCard(
                             icon: Icons.memory_rounded,
                             title: 'CPU',
-                            value: 'Ready',
-                            status: StatusType.neutral,
+                            value: ready ? 'Ready' : 'Unavailable',
+                            status: ready
+                                ? StatusType.neutral
+                                : StatusType.error,
                           ),
                         ),
                         const SizedBox(width: 10),
-                        const Expanded(
+                        Expanded(
                           child: _StatusCard(
                             icon: Icons.play_circle_outline_rounded,
                             title: 'Simulation',
-                            value: 'Stopped',
-                            status: StatusType.warning,
+                            value: simulation,
+                            status: simulationStatus,
                           ),
                         ),
                       ],
@@ -1052,21 +1070,25 @@ class _SystemStatusCard extends StatelessWidget {
                   Expanded(
                     child: Row(
                       children: [
-                        const Expanded(
+                        Expanded(
                           child: _StatusCard(
                             icon: Icons.description_outlined,
                             title: 'Firmware',
-                            value: 'Not Loaded',
-                            status: StatusType.neutral,
+                            value: firmware,
+                            status: firmwareStatus,
                           ),
                         ),
                         const SizedBox(width: 10),
-                        const Expanded(
+                        Expanded(
                           child: _StatusCard(
                             icon: Icons.developer_board_rounded,
                             title: 'Hardware',
-                            value: 'Ready',
-                            status: StatusType.neutral,
+                            value: ready
+                                ? (board.boardModel?.toUpperCase() ?? 'Ready')
+                                : 'Unavailable',
+                            status: ready
+                                ? StatusType.neutral
+                                : StatusType.error,
                           ),
                         ),
                       ],
