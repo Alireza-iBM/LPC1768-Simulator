@@ -1,0 +1,1071 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LPC1768 Simulator</title>
+<style>
+  :root {
+    color-scheme: dark;
+    --bg: #0B1120;
+    --surface: #151C2C;
+    --surface-2: #1D2940;
+    --border: #263248;
+    --primary: #4F8CFF;
+    --secondary: #38BDF8;
+    --text: #F8FAFC;
+    --text-2: #CBD5E1;
+    --muted: #94A3B8;
+    --success: #22C55E;
+    --warning: #F59E0B;
+    --error: #F87171;
+  }
+  :root.light {
+    color-scheme: light;
+    --bg: #F4F7FB;
+    --surface: #FFFFFF;
+    --surface-2: #E8EEF8;
+    --border: #D5DEED;
+    --primary: #2563EB;
+    --secondary: #0284C7;
+    --text: #172033;
+    --text-2: #475569;
+    --muted: #64748B;
+    --success: #16A34A;
+    --warning: #D97706;
+    --error: #DC2626;
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font: 15px/1.55 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+  button { font: inherit; color: inherit; }
+  .app { display: flex; min-height: 100vh; }
+
+  .rail {
+    width: 230px;
+    flex: 0 0 230px;
+    background: var(--bg);
+    border-right: 1px solid var(--border);
+    display: flex;
+    flex-direction: column;
+    transition: width .22s cubic-bezier(.33,1,.68,1), flex-basis .22s cubic-bezier(.33,1,.68,1);
+    overflow: hidden;
+  }
+  body.collapsed .rail { width: 76px; flex-basis: 76px; }
+  .brand {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 20px 20px 16px;
+  }
+  body.collapsed .brand { justify-content: center; padding: 20px 14px 16px; }
+  .brand .mark {
+    width: 40px; height: 40px; flex: 0 0 40px;
+    border-radius: 12px;
+    display: grid; place-items: center;
+    background: color-mix(in srgb, var(--primary) 12%, transparent);
+    border: 1px solid color-mix(in srgb, var(--primary) 25%, transparent);
+    color: var(--primary);
+  }
+  body.collapsed .brand .mark { width: 42px; height: 42px; flex-basis: 42px; border-radius: 13px; }
+  .brand .titles { min-width: 0; }
+  .brand .titles strong { display: block; font-size: 19px; font-weight: 600; line-height: 1.2; }
+  .brand .titles span { color: var(--muted); font-size: 13px; }
+  body.collapsed .brand .titles { display: none; }
+
+  .collapse {
+    margin: 0 12px;
+    height: 38px;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 0 8px;
+    background: transparent;
+    border: 0;
+    border-radius: 12px;
+    color: var(--primary);
+    cursor: pointer;
+    font-size: 15px;
+  }
+  .collapse:hover { background: color-mix(in srgb, var(--primary) 8%, transparent); }
+  body.collapsed .collapse { justify-content: center; padding: 0; }
+  body.collapsed .collapse .label { display: none; }
+  .collapse svg { transition: transform .2s; }
+  body.collapsed .collapse svg { transform: rotate(180deg); }
+
+  .nav { padding: 8px 0 10px; display: flex; flex-direction: column; overflow-y: auto; }
+  .nav button {
+    margin: 0 12px 4px;
+    height: 42px;
+    display: flex;
+    align-items: center;
+    gap: 13px;
+    padding: 0 13px;
+    background: transparent;
+    border: 1px solid transparent;
+    border-radius: 12px;
+    color: var(--text-2);
+    font-size: 15px;
+    font-weight: 500;
+    cursor: pointer;
+    text-align: left;
+    white-space: nowrap;
+  }
+  body.collapsed .nav button { justify-content: center; padding: 0; }
+  body.collapsed .nav button .label { display: none; }
+  .nav button svg { flex: 0 0 20px; }
+  .nav button:hover { background: color-mix(in srgb, var(--primary) 6%, transparent); }
+  .nav button[aria-current="page"] {
+    color: var(--primary);
+    font-weight: 600;
+    background: color-mix(in srgb, var(--primary) 10%, transparent);
+    border-color: color-mix(in srgb, var(--primary) 15%, transparent);
+  }
+  .nav .spacer { flex: 1; min-height: 8px; }
+
+  .main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+  .banner {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 10px 20px;
+    background: color-mix(in srgb, var(--warning) 14%, transparent);
+    border-bottom: 1px solid var(--border);
+    color: var(--text-2);
+    font-size: 13px;
+  }
+  .banner svg { flex: 0 0 18px; color: var(--warning); }
+  .banner strong { color: var(--text); font-weight: 600; }
+  .viewport { flex: 1; overflow-y: auto; }
+
+  .page { display: none; padding: 24px 30px 40px; max-width: 1240px; }
+  .page.active { display: block; }
+  .page-head h1 { margin: 0; font-size: 32px; line-height: 1.15; font-weight: 700; letter-spacing: -.01em; }
+  .page-head .sub { margin: 6px 0 0; color: var(--muted); font-size: 15px; }
+  .page-head { display: flex; align-items: flex-start; gap: 16px; justify-content: space-between; }
+
+  .badge {
+    display: inline-flex; align-items: center; gap: 7px;
+    padding: 7px 11px; border-radius: 30px;
+    border: 1px solid color-mix(in srgb, var(--primary) 18%, transparent);
+    background: color-mix(in srgb, var(--primary) 8%, transparent);
+    color: var(--primary); font-size: 13px; font-weight: 600;
+    white-space: nowrap;
+  }
+  .badge::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+
+  h2.section { font-size: 19px; font-weight: 600; margin: 22px 0 10px; }
+  h3.card-title { font-size: 15px; font-weight: 600; margin: 0 0 14px; color: var(--text-2); }
+
+  .card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 16px;
+    padding: 18px;
+  }
+  .grid { display: grid; gap: 14px; }
+  .grid-3 { grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); }
+
+  .action {
+    display: flex; align-items: center; gap: 11px;
+    background: var(--surface); border: 1px solid var(--border);
+    border-radius: 16px; padding: 14px 18px; cursor: pointer;
+    text-align: left; width: 100%;
+  }
+  .action:hover { border-color: color-mix(in srgb, var(--primary) 45%, var(--border)); }
+  .action .ico {
+    width: 40px; height: 40px; flex: 0 0 40px; border-radius: 11px;
+    display: grid; place-items: center;
+    color: var(--primary);
+    background: color-mix(in srgb, var(--primary) 10%, transparent);
+  }
+  .action .txt { min-width: 0; flex: 1; }
+  .action .txt strong { display: block; font-size: 15px; font-weight: 600; }
+  .action .txt span { display: block; font-size: 13px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .action .go { color: var(--muted); flex: 0 0 auto; }
+
+  .row-head { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+  .row-head h3 { font-size: 15px; font-weight: 600; margin: 0; flex: 1; }
+  .tag { font-size: 11px; font-weight: 700; letter-spacing: .04em; color: var(--primary); }
+
+  .project {
+    display: flex; align-items: center; gap: 10px;
+    padding: 11px; border-radius: 12px; width: 100%;
+    background: color-mix(in srgb, var(--primary) 4%, transparent);
+    border: 1px solid var(--border);
+    cursor: pointer; text-align: left;
+  }
+  .project + .project { margin-top: 8px; }
+  .project:hover { border-color: color-mix(in srgb, var(--primary) 40%, var(--border)); }
+  .project .ico {
+    width: 36px; height: 36px; flex: 0 0 36px; border-radius: 10px;
+    display: grid; place-items: center; color: var(--primary);
+    background: color-mix(in srgb, var(--primary) 10%, transparent);
+  }
+  .project .txt { flex: 1; min-width: 0; }
+  .project strong { display: block; font-size: 15px; font-weight: 600; }
+  .project span { display: block; font-size: 13px; color: var(--muted); }
+  .project .go { color: var(--primary); }
+
+  .status-grid { display: grid; gap: 10px; grid-template-columns: 1fr 1fr; }
+  .status {
+    display: flex; align-items: center; gap: 9px;
+    background: var(--surface); border: 1px solid var(--border);
+    border-radius: 12px; padding: 12px;
+  }
+  .status .ico {
+    width: 34px; height: 34px; flex: 0 0 34px; border-radius: 10px;
+    display: grid; place-items: center; color: var(--primary);
+    background: color-mix(in srgb, var(--primary) 10%, transparent);
+  }
+  .status .txt { flex: 1; min-width: 0; }
+  .status small { display: block; font-size: 12px; color: var(--muted); }
+  .status strong { display: block; font-size: 13px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .status .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--primary); flex: 0 0 auto; }
+  .status.warn .dot { background: var(--warning); }
+
+  .board-photo { display: block; width: 100%; border-radius: 12px; background: var(--surface-2); }
+  .caption { margin: 12px 0 0; font-size: 13px; color: var(--muted); }
+
+  .leds { display: flex; flex-wrap: wrap; gap: 22px; }
+  .led { display: flex; flex-direction: column; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); text-align: center; }
+  .led .bulb {
+    width: 52px; height: 52px; border-radius: 50%;
+    border: 2px solid var(--border); background: var(--surface-2);
+    display: grid; place-items: center; color: var(--muted); font-size: 12px; font-weight: 600;
+  }
+
+  .pins { display: grid; grid-template-columns: repeat(auto-fill, minmax(56px, 1fr)); gap: 8px; }
+  .pin {
+    border: 1px solid var(--border); border-radius: 10px;
+    background: var(--surface); color: var(--text-2);
+    padding: 10px 6px; cursor: pointer; text-align: center;
+    font: 13px/1.2 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  }
+  .pin.known { border-color: color-mix(in srgb, var(--primary) 45%, var(--border)); color: var(--text); }
+  .pin:hover { background: var(--surface-2); }
+  .pin[aria-pressed="true"] { outline: 2px solid var(--primary); outline-offset: 1px; color: var(--primary); }
+
+  .details { background: var(--surface-2); border: 1px solid var(--border); border-radius: 16px; padding: 18px; min-height: 150px; }
+  .details .name { font-size: 24px; font-weight: 700; margin: 0 0 4px; }
+  .details .gpio { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; color: var(--primary); margin: 0 0 10px; }
+  .details p { margin: 0; font-size: 13px; color: var(--text-2); }
+
+  .chips { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0 0; }
+  .chip {
+    display: inline-flex; align-items: center; gap: 7px;
+    padding: 6px 11px; border-radius: 30px; font-size: 13px;
+    background: var(--surface-2); border: 1px solid var(--border); color: var(--text-2);
+  }
+  .chip i { width: 7px; height: 7px; border-radius: 50%; background: var(--primary); display: inline-block; }
+  .chip.dim i { background: var(--muted); }
+
+  .controls { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+  .btn {
+    display: inline-flex; align-items: center; gap: 8px;
+    padding: 10px 16px; border-radius: 10px; cursor: pointer;
+    border: 1px solid var(--border); background: transparent;
+    color: var(--text-2); font-size: 15px;
+  }
+  .btn.primary { background: var(--primary); border-color: var(--primary); color: #fff; font-weight: 600; }
+  .btn:disabled { opacity: .45; cursor: not-allowed; }
+
+  .field { display: flex; gap: 12px; align-items: flex-start; margin-top: 16px; }
+  .field input[type="text"], .field select {
+    flex: 1; min-width: 0; height: 44px; padding: 0 14px;
+    border-radius: 10px; border: 1px solid var(--border);
+    background: var(--surface); color: var(--text); font-size: 15px;
+    display: block; width: 100%;
+  }
+  .field input[type="text"]::placeholder { color: var(--muted); }
+  .monitor {
+    margin-top: 16px; min-height: 110px; padding: 14px;
+    border-radius: 10px; border: 1px solid var(--border);
+    background: color-mix(in srgb, var(--surface-2) 40%, transparent);
+    font: 13px/1.7 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    color: var(--muted);
+  }
+
+  .note {
+    margin: 0; padding: 12px 16px; font-size: 13px; color: var(--text-2);
+    background: color-mix(in srgb, var(--warning) 8%, var(--surface));
+    border: 1px solid color-mix(in srgb, var(--warning) 30%, var(--border));
+    border-left-width: 3px; border-radius: 10px;
+  }
+  .note.plain {
+    background: var(--surface); border-color: var(--border);
+    color: var(--muted); border-left-width: 1px;
+  }
+
+  .stat-row { display: flex; flex-wrap: wrap; gap: 18px; margin-top: 12px; font-size: 13px; color: var(--muted); }
+  .stat-row b { color: var(--text-2); font-weight: 600; }
+
+  .regs { display: grid; gap: 10px; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); }
+  .reg {
+    display: flex; align-items: center; gap: 10px;
+    background: color-mix(in srgb, var(--surface-2) 35%, transparent);
+    border: 1px solid var(--border); border-radius: 10px; padding: 9px 12px;
+  }
+  .reg b {
+    width: 40px; flex: 0 0 40px; text-align: center; padding: 7px 0;
+    border-radius: 8px; font-size: 12px; font-weight: 700;
+    color: var(--primary); background: color-mix(in srgb, var(--primary) 10%, transparent);
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  }
+  .reg span { font: 13px/1.2 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; color: var(--text-2); }
+
+  .table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  .table th, .table td { text-align: left; padding: 9px 10px; border-bottom: 1px solid var(--border); }
+  .table th { color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: .05em; font-weight: 600; }
+  .table td:last-child, .table th:last-child { text-align: right; }
+  .table tr:last-child td { border-bottom: 0; }
+  .table .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+
+  .split { display: grid; gap: 14px; grid-template-columns: 4fr 6fr; }
+  .split-2 { display: grid; gap: 14px; grid-template-columns: 1fr 1fr; }
+  @media (max-width: 980px) {
+    .split, .split-2 { grid-template-columns: 1fr; }
+    .status-grid { grid-template-columns: 1fr; }
+    .page { padding: 20px 20px 32px; }
+  }
+
+  .palettes { display: grid; gap: 10px; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); }
+  .palette {
+    display: flex; align-items: center; gap: 10px;
+    padding: 11px; border-radius: 12px; cursor: pointer;
+    border: 1px solid var(--border); background: var(--surface); text-align: left;
+    color: var(--text-2); font-size: 13px;
+  }
+  .palette[aria-pressed="true"] { border-color: var(--primary); outline: 1px solid var(--primary); }
+  .palette .dot { width: 20px; height: 20px; border-radius: 50%; flex: 0 0 20px; }
+
+  .switch { position: relative; width: 44px; height: 26px; flex: 0 0 44px; display: inline-block; }
+  .switch input { position: absolute; opacity: 0; width: 100%; height: 100%; margin: 0; cursor: pointer; }
+  .switch .track {
+    position: absolute; inset: 0; border-radius: 20px;
+    background: var(--surface-2); border: 1px solid var(--border);
+    transition: background .2s;
+  }
+  .switch .track::after {
+    content: ""; position: absolute; top: 3px; left: 3px; width: 18px; height: 18px;
+    border-radius: 50%; background: var(--muted); transition: transform .2s, background .2s;
+  }
+  .switch input:checked + .track { background: color-mix(in srgb, var(--primary) 35%, transparent); border-color: var(--primary); }
+  .switch input:checked + .track::after { transform: translateX(18px); background: var(--primary); }
+
+  .settings-tile { display: flex; align-items: center; gap: 12px; padding: 12px 0; }
+  .settings-tile .ico {
+    width: 36px; height: 36px; flex: 0 0 36px; border-radius: 10px;
+    display: grid; place-items: center; color: var(--primary);
+    background: color-mix(in srgb, var(--primary) 10%, transparent);
+  }
+  .settings-tile .txt { flex: 1; min-width: 0; }
+  .settings-tile strong { display: block; font-size: 15px; font-weight: 600; }
+  .settings-tile span { display: block; font-size: 13px; color: var(--muted); }
+
+  .info-row { display: flex; justify-content: space-between; gap: 12px; padding: 11px 0; border-bottom: 1px solid var(--border); font-size: 13px; }
+  .info-row:last-child { border-bottom: 0; }
+  .info-row span { color: var(--muted); }
+  .info-row b { font-weight: 600; color: var(--text-2); }
+
+  .editor {
+    background: var(--surface-2); border-radius: 12px; padding: 16px 18px;
+    font: 13px/1.7 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    color: var(--text-2); overflow: auto; white-space: pre;
+  }
+  .editor .kw { color: var(--secondary); }
+  .editor .cm { color: var(--muted); }
+  .tabs { display: flex; gap: 4px; margin-bottom: 10px; flex-wrap: wrap; }
+  .tab {
+    padding: 7px 12px; font-size: 13px; border-radius: 9px; border: 1px solid transparent;
+    background: transparent; color: var(--muted); cursor: pointer;
+  }
+  .tab[aria-pressed="true"] { color: var(--primary); background: color-mix(in srgb, var(--primary) 9%, transparent); border-color: color-mix(in srgb, var(--primary) 16%, transparent); }
+  .files { display: flex; flex-direction: column; gap: 2px; }
+  .file {
+    display: flex; align-items: center; gap: 8px; padding: 7px 9px;
+    background: transparent; border: 0; border-radius: 8px; cursor: pointer;
+    color: var(--text-2); font-size: 13px; text-align: left;
+  }
+  .file:hover { background: var(--surface-2); }
+  .file[aria-pressed="true"] { color: var(--primary); background: color-mix(in srgb, var(--primary) 8%, transparent); }
+  .file .dir { color: var(--primary); }
+
+  .pill-list { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+  .pill {
+    padding: 6px 12px; border-radius: 999px; font-size: 13px;
+    border: 1px solid var(--border); background: var(--surface); color: var(--muted);
+  }
+
+  .toast {
+    position: fixed; left: 50%; bottom: 26px; transform: translate(-50%, 20px);
+    background: var(--surface-2); border: 1px solid var(--border);
+    color: var(--text-2); font-size: 13px; padding: 11px 16px;
+    border-radius: 12px; opacity: 0; pointer-events: none;
+    transition: opacity .18s, transform .18s; max-width: min(90vw, 480px);
+    box-shadow: 0 10px 30px rgba(0,0,0,.35);
+  }
+  .toast.show { opacity: 1; transform: translate(-50%, 0); }
+
+  ul.limits { margin: 0; padding-left: 20px; color: var(--muted); font-size: 13px; }
+  ul.limits li { margin: 5px 0; }
+  .stack { display: flex; flex-direction: column; gap: 14px; }
+  .muted { color: var(--muted); }
+  .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+  .sr-only {
+    position: absolute; width: 1px; height: 1px; overflow: hidden;
+    clip: rect(0 0 0 0); white-space: nowrap;
+  }
+</style>
+</head>
+<body>
+<svg class="sr-only" aria-hidden="true" focusable="false">
+  <symbol id="i-grid" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="3" width="7" height="7" rx="2"/><rect x="14" y="3" width="7" height="7" rx="2"/><rect x="3" y="14" width="7" height="7" rx="2"/><rect x="14" y="14" width="7" height="7" rx="2"/></g></symbol>
+  <symbol id="i-code" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 6 2 12l6 6M16 6l6 6-6 6"/></g></symbol>
+  <symbol id="i-play" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="9"/><path d="M10 8.5 16 12l-6 3.5z" fill="currentColor" stroke="none"/></g></symbol>
+  <symbol id="i-chip" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><rect x="6" y="6" width="12" height="12" rx="2"/><rect x="9.5" y="9.5" width="5" height="5" rx="1"/><path d="M9 3v3M15 3v3M9 18v3M15 18v3M3 9h3M3 15h3M18 9h3M18 15h3"/></g></symbol>
+  <symbol id="i-storage" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><rect x="3" y="5" width="18" height="6" rx="2"/><rect x="3" y="13" width="18" height="6" rx="2"/><path d="M7 8h.01M7 16h.01"/></g></symbol>
+  <symbol id="i-board" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.7"><rect x="3" y="4" width="18" height="16" rx="2"/><rect x="6.5" y="7.5" width="5" height="5" rx="1"/><path d="M15 8h3M15 12h3M6.5 16h11.5"/></g></symbol>
+  <symbol id="i-terminal" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 9l3 3-3 3M13 15h4"/></g></symbol>
+  <symbol id="i-gear" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="12" cy="12" r="3.2"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.2 5.2l2.1 2.1M16.7 16.7l2.1 2.1M18.8 5.2l-2.1 2.1M7.3 16.7l-2.1 2.1"/></g></symbol>
+  <symbol id="i-info" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5h.01"/></g></symbol>
+  <symbol id="i-plus" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 8v8M8 12h8"/></g></symbol>
+  <symbol id="i-upload" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 16V4M8 8l4-4 4 4M4 16v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3"/></g></symbol>
+  <symbol id="i-open" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 4h6v6M20 4l-9 9M18 14v5a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h5"/></g></symbol>
+  <symbol id="i-chevron" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" d="M9 5l7 7-7 7"/></symbol>
+  <symbol id="i-fold" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 5l-7 7 7 7M20 5l-7 7 7 7"/></g></symbol>
+  <symbol id="i-refresh" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 11a8 8 0 1 0-2.3 5.7M20 5v6h-6"/></g></symbol>
+  <symbol id="i-folder" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></symbol>
+  <symbol id="i-warn" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4l9 16H3z"/><path d="M12 10v4M12 17.5h.01"/></g></symbol>
+  <symbol id="i-doc" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3h8l4 4v14H6z"/><path d="M14 3v4h4M9 12h6M9 16h6"/></g></symbol>
+  <symbol id="i-file-c" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3h8l4 4v14H6z"/><path d="M14 3v4h4"/></g></symbol>
+  <symbol id="i-pause" viewBox="0 0 24 24"><g fill="currentColor"><rect x="7" y="5" width="3.5" height="14" rx="1"/><rect x="13.5" y="5" width="3.5" height="14" rx="1"/></g></symbol>
+  <symbol id="i-reset" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12a8 8 0 1 0 2.3-5.7M4 5v6h6"/></g></symbol>
+</svg>
+
+<div class="app">
+  <nav class="rail" aria-label="Main navigation">
+    <div class="brand">
+      <span class="mark"><svg width="22" height="22"><use href="#i-chip"/></svg></span>
+      <span class="titles">
+        <strong>LPC1768</strong>
+        <span>Simulator</span>
+      </span>
+    </div>
+
+    <button class="collapse" id="collapse" type="button">
+      <svg width="19" height="19"><use href="#i-fold"/></svg>
+      <span class="label">Collapse</span>
+    </button>
+
+    <div class="nav" id="nav">
+      <button type="button" data-page="dashboard" aria-current="page"><svg width="20" height="20"><use href="#i-grid"/></svg><span class="label">Dashboard</span></button>
+      <button type="button" data-page="ide"><svg width="20" height="20"><use href="#i-code"/></svg><span class="label">IDE Workspace</span></button>
+      <button type="button" data-page="simulator"><svg width="20" height="20"><use href="#i-play"/></svg><span class="label">Simulator</span></button>
+      <button type="button" data-page="cpu"><svg width="20" height="20"><use href="#i-chip"/></svg><span class="label">CPU</span></button>
+      <button type="button" data-page="memory"><svg width="20" height="20"><use href="#i-storage"/></svg><span class="label">Memory</span></button>
+      <button type="button" data-page="hardware"><svg width="20" height="20"><use href="#i-board"/></svg><span class="label">Hardware</span></button>
+      <button type="button" data-page="logs"><svg width="20" height="20"><use href="#i-terminal"/></svg><span class="label">Logs</span></button>
+      <span class="spacer"></span>
+      <button type="button" data-page="settings"><svg width="20" height="20"><use href="#i-gear"/></svg><span class="label">Settings</span></button>
+      <button type="button" data-page="about"><svg width="20" height="20"><use href="#i-info"/></svg><span class="label">About</span></button>
+    </div>
+  </nav>
+
+  <div class="main">
+    <div class="banner" role="status">
+      <svg width="18" height="18"><use href="#i-warn"/></svg>
+      <span><strong>Preview mode.</strong> This page is the desktop app's interface model; firmware compilation and execution run in the desktop application.</span>
+    </div>
+
+    <div class="viewport">
+      <section class="page active" id="page-dashboard" aria-labelledby="h-dashboard">
+        <div class="page-head">
+          <div>
+            <h1 id="h-dashboard">LPC1768 Simulator</h1>
+            <p class="sub">Offline ARM Cortex-M3 simulation environment</p>
+          </div>
+          <span class="badge">Offline Ready</span>
+        </div>
+
+        <h2 class="section">Quick Actions</h2>
+        <div class="grid grid-3">
+          <button class="action" type="button" data-toast="Creating projects happens in the desktop app. This page is a static interface preview.">
+            <span class="ico"><svg width="20" height="20"><use href="#i-plus"/></svg></span>
+            <span class="txt"><strong>New Project</strong><span>Create a new embedded project</span></span>
+            <svg class="go" width="12" height="12"><use href="#i-chevron"/></svg>
+          </button>
+          <button class="action" type="button" data-toast="Firmware upload happens in the desktop app. Compilation and execution need the Python backend.">
+            <span class="ico"><svg width="20" height="20"><use href="#i-upload"/></svg></span>
+            <span class="txt"><strong>Load Firmware</strong><span>Load an ELF firmware image</span></span>
+            <svg class="go" width="12" height="12"><use href="#i-chevron"/></svg>
+          </button>
+          <button class="action" type="button" data-page-link="ide">
+            <span class="ico"><svg width="20" height="20"><use href="#i-open"/></svg></span>
+            <span class="txt"><strong>Open Workspace</strong><span>Open the IDE workspace</span></span>
+            <svg class="go" width="12" height="12"><use href="#i-chevron"/></svg>
+          </button>
+        </div>
+
+        <div class="split" style="margin-top: 14px;">
+          <div class="card">
+            <div class="row-head">
+              <h3>Recent Projects</h3>
+              <span class="tag">MOCK</span>
+              <button class="file" type="button" data-toast="Project lists come from the desktop app. This page shows sample entries." aria-label="Refresh projects">
+                <svg width="19" height="19"><use href="#i-refresh"/></svg>
+              </button>
+            </div>
+            <button class="project" type="button" data-toast="Opening a project needs the desktop app and its Python backend.">
+              <span class="ico"><svg width="18" height="18"><use href="#i-folder"/></svg></span>
+              <span class="txt"><strong>lab6_blink</strong><span>LPC1768 · embedded C</span></span>
+              <svg class="go" width="20" height="20"><use href="#i-chevron"/></svg>
+            </button>
+            <button class="project" type="button" data-toast="Opening a project needs the desktop app and its Python backend.">
+              <span class="ico"><svg width="18" height="18"><use href="#i-folder"/></svg></span>
+              <span class="txt"><strong>lab9_calculator</strong><span>LPC1768 · embedded C</span></span>
+              <svg class="go" width="20" height="20"><use href="#i-chevron"/></svg>
+            </button>
+            <button class="project" type="button" data-toast="Opening a project needs the desktop app and its Python backend.">
+              <span class="ico"><svg width="18" height="18"><use href="#i-folder"/></svg></span>
+              <span class="txt"><strong>uart1_bridge</strong><span>OM11043 · ESP8266 serial</span></span>
+              <svg class="go" width="20" height="20"><use href="#i-chevron"/></svg>
+            </button>
+          </div>
+
+          <div class="card">
+            <h3 class="card-title">System Status</h3>
+            <div class="status-grid">
+              <div class="status"><span class="ico"><svg width="17" height="17"><use href="#i-chip"/></svg></span><span class="txt"><small>CPU</small><strong>Ready</strong></span><i class="dot"></i></div>
+              <div class="status warn"><span class="ico"><svg width="17" height="17"><use href="#i-play"/></svg></span><span class="txt"><small>Simulation</small><strong>Stopped</strong></span><i class="dot"></i></div>
+              <div class="status"><span class="ico"><svg width="17" height="17"><use href="#i-doc"/></svg></span><span class="txt"><small>Firmware</small><strong>Not Loaded</strong></span><i class="dot"></i></div>
+              <div class="status"><span class="ico"><svg width="17" height="17"><use href="#i-board"/></svg></span><span class="txt"><small>Hardware</small><strong>Ready</strong></span><i class="dot"></i></div>
+            </div>
+            <p class="note plain" style="margin-top: 14px;">CPU, Memory and Logs pages are visual placeholders in the app; the backend is authoritative for every state it reports.</p>
+          </div>
+        </div>
+      </section>
+
+      <section class="page" id="page-hardware" aria-labelledby="h-hardware">
+        <div class="page-head">
+          <div>
+            <h1 id="h-hardware">Hardware</h1>
+            <p class="sub">mbed NXP LPC1768 (OM11043) — board reference</p>
+          </div>
+          <span class="badge">Static reference</span>
+        </div>
+
+        <div class="card" style="margin-top: 18px;">
+          <div class="row-head">
+            <span class="ico" style="color: var(--primary); margin-right: 4px;"><svg width="20" height="20"><use href="#i-board"/></svg></span>
+            <h3>mbed NXP LPC1768 (OM11043)</h3>
+          </div>
+          <img class="board-photo" src="app/assets/hardware/mbed_lpc1768/board_product_shot.png" alt="Product photograph of the mbed NXP LPC1768 board">
+          <p class="caption">Product photograph (angled view). LED and pin overlays are intentionally not drawn on this image: no calibrated coordinates exist for the photograph, and guessed positions would mislead. The verified DIP pinout is in the panel below.</p>
+        </div>
+
+        <h2 class="section">Onboard LEDs</h2>
+        <div class="card">
+          <div class="leds">
+            <div class="led"><span class="bulb">?</span>LED1<br><span class="mono">P1.18</span></div>
+            <div class="led"><span class="bulb">?</span>LED2<br><span class="mono">P1.20</span></div>
+            <div class="led"><span class="bulb">?</span>LED3<br><span class="mono">P1.21</span></div>
+            <div class="led"><span class="bulb">?</span>LED4<br><span class="mono">P1.23</span></div>
+          </div>
+          <p class="caption">LED active polarity is not verified for this board, so a physical illumination state is never claimed — only the simulated GPIO output level (0/1/unknown).</p>
+        </div>
+
+        <h2 class="section">DIP pinout</h2>
+        <div class="split">
+          <div class="card">
+            <h3 class="card-title">Verified mappings only</h3>
+            <div class="pins" id="pins"></div>
+            <p class="caption">DIP pins 1–4 and 31–40 are unverified in the hardware mapping; they are shown without GPIO names. Selecting a verified pin inspects its reference — it does not change any hardware.</p>
+          </div>
+          <div class="details" id="details">
+            <p class="name" id="pin-name">Select a pin</p>
+            <p class="gpio" id="pin-gpio">&nbsp;</p>
+            <p id="pin-note">Pins 5–30 carry the verified GPIO mappings from the board schematic.</p>
+          </div>
+        </div>
+
+        <h2 class="section">UART1 serial bridge</h2>
+        <div class="card">
+          <h3 class="card-title">UART1 / ESP8266 serial bridge</h3>
+          <p class="muted" style="margin: 0; font-size: 13px;">UART1 TX P0.15 (DIP 13) to module RX · UART1 RX P0.16 (DIP 14) from module TX · common ground. This is a byte-level serial bridge only; no Wi-Fi, AT-command or network simulation is implemented.</p>
+          <div class="chips">
+            <span class="chip dim"><i></i>Backend: disconnected</span>
+            <span class="chip dim"><i></i>FIFO size: unavailable</span>
+            <span class="chip dim"><i></i>RX waiting: unavailable</span>
+            <span class="chip dim"><i></i>TX buffered: unavailable</span>
+          </div>
+          <div class="field">
+            <input type="text" placeholder="Serial data to the MCU RX FIFO (desktop app only)" disabled>
+            <button class="btn" type="button" disabled>Send</button>
+            <button class="btn" type="button" disabled>Read firmware TX</button>
+          </div>
+          <div class="monitor">No UART1 traffic. Data sent in the desktop app goes to the firmware RX FIFO; firmware output appears via the TX drain.</div>
+        </div>
+
+        <h2 class="section">Simulation controls</h2>
+        <div class="card">
+          <div class="controls">
+            <button class="btn primary" type="button" disabled><svg width="18" height="18"><use href="#i-play"/></svg>Run</button>
+            <button class="btn" type="button" disabled><svg width="18" height="18"><use href="#i-pause"/></svg>Pause</button>
+            <button class="btn" type="button" disabled><svg width="18" height="18"><use href="#i-reset"/></svg>Reset</button>
+            <span class="chip"><i></i>Status: unavailable</span>
+            <span class="chip dim"><i></i>Firmware: none loaded</span>
+          </div>
+          <div class="stat-row">
+            <span>PC: <b>unavailable</b></span>
+            <span>Ticks: <b>unavailable</b></span>
+            <span>Elapsed: <b>unavailable</b></span>
+          </div>
+          <p class="note" style="margin-top: 14px;">Firmware is compiled or uploaded in the desktop app. Run, pause and reset need the Python backend; this page does not run code.</p>
+        </div>
+
+        <h2 class="section">Not implemented for OM11043</h2>
+        <div class="card">
+          <p class="muted" style="margin: 0; font-size: 13px;">ADC input, PWM output, external circuit connection, Ethernet network, Wi-Fi and Bluetooth simulation are not implemented and are not shown as working hardware. The ALS trainer's LCD, seven-segment display, jumpers, potentiometer and switches do not exist on this board and are never displayed.</p>
+        </div>
+      </section>
+
+      <section class="page" id="page-simulator" aria-labelledby="h-simulator">
+        <div class="page-head">
+          <div>
+            <h1 id="h-simulator">Simulator</h1>
+            <p class="sub">Compile, load and run firmware through the backend</p>
+          </div>
+          <span class="badge">Desktop app</span>
+        </div>
+
+        <div class="split" style="margin-top: 18px;">
+          <div class="stack">
+            <div class="card">
+              <h3 class="card-title">Reference example</h3>
+              <div class="field" style="margin-top: 0;">
+                <select aria-label="Reference example">
+                  <option>lab6_blink</option>
+                  <option>lab7_sequence</option>
+                  <option>lab9_calculator</option>
+                  <option>lab11_pwm</option>
+                </select>
+              </div>
+              <div class="controls" style="margin-top: 16px;">
+                <button class="btn primary" type="button" disabled><svg width="18" height="18"><use href="#i-code"/></svg>Compile &amp; Load</button>
+                <button class="btn" type="button" disabled><svg width="18" height="18"><use href="#i-upload"/></svg>Upload HEX</button>
+              </div>
+              <p class="note" style="margin-top: 14px;">Compilation uses the bundled Zig toolchain in the backend, and HEX upload replaces the running firmware. Both need the desktop app.</p>
+            </div>
+
+            <div class="card">
+              <h3 class="card-title">Run controls</h3>
+              <div class="controls">
+                <button class="btn primary" type="button" disabled><svg width="18" height="18"><use href="#i-play"/></svg>Run</button>
+                <button class="btn" type="button" disabled><svg width="18" height="18"><use href="#i-pause"/></svg>Pause</button>
+                <button class="btn" type="button" disabled><svg width="18" height="18"><use href="#i-reset"/></svg>Reset</button>
+              </div>
+              <div class="chips">
+                <span class="chip dim"><i></i>Backend: disconnected</span>
+                <span class="chip dim"><i></i>Firmware: none loaded</span>
+                <span class="chip dim"><i></i>Status: unavailable</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="card">
+            <h3 class="card-title">Embedded C</h3>
+            <div class="editor"><span class="cm">// LPC1768 sample firmware</span>
+<span class="kw">#include</span> "LPC17xx.h"
+
+<span class="kw">int</span> main(<span class="kw">void</span>) {
+    <span class="cm">// Configure GPIO</span>
+    LPC_GPIO1->FIODIR |= (1 &lt;&lt; 18);
+
+    <span class="kw">while</span> (1) {
+        LPC_GPIO1->FIOSET = (1 &lt;&lt; 18);
+        <span class="kw">for</span> (<span class="kw">volatile int</span> i = 0; i &lt; 100000; i++);
+
+        LPC_GPIO1->FIOCLR = (1 &lt;&lt; 18);
+        <span class="kw">for</span> (<span class="kw">volatile int</span> i = 0; i &lt; 100000; i++);
+    }
+}</div>
+            <p class="caption">Sample source shown for reference. The editor, compiler and simulator are part of the desktop application.</p>
+          </div>
+        </div>
+      </section>
+
+      <section class="page" id="page-cpu" aria-labelledby="h-cpu">
+        <div class="page-head">
+          <div>
+            <h1 id="h-cpu">CPU</h1>
+            <p class="sub">ARM Cortex-M3 CPU state and register viewer</p>
+          </div>
+          <span class="badge">Preview placeholder</span>
+        </div>
+        <div class="grid grid-3" style="margin-top: 18px;">
+          <div class="card"><h3 class="card-title">Architecture</h3><strong style="font-size: 17px;">ARM Cortex-M3</strong></div>
+          <div class="card"><h3 class="card-title">CPU State</h3><strong style="font-size: 17px;">—</strong></div>
+          <div class="card"><h3 class="card-title">PC</h3><strong class="mono" style="font-size: 17px;">0x--------</strong></div>
+        </div>
+        <h2 class="section">CPU Registers</h2>
+        <div class="card">
+          <div class="regs">
+            <div class="reg"><b>R0</b><span>0x--------</span></div><div class="reg"><b>R1</b><span>0x--------</span></div>
+            <div class="reg"><b>R2</b><span>0x--------</span></div><div class="reg"><b>R3</b><span>0x--------</span></div>
+            <div class="reg"><b>R4</b><span>0x--------</span></div><div class="reg"><b>R5</b><span>0x--------</span></div>
+            <div class="reg"><b>R6</b><span>0x--------</span></div><div class="reg"><b>R7</b><span>0x--------</span></div>
+            <div class="reg"><b>R8</b><span>0x--------</span></div><div class="reg"><b>R9</b><span>0x--------</span></div>
+            <div class="reg"><b>R10</b><span>0x--------</span></div><div class="reg"><b>R11</b><span>0x--------</span></div>
+            <div class="reg"><b>R12</b><span>0x--------</span></div><div class="reg"><b>SP</b><span>0x--------</span></div>
+            <div class="reg"><b>LR</b><span>0x--------</span></div><div class="reg"><b>PC</b><span>0x--------</span></div>
+            <div class="reg"><b>xPSR</b><span>0x--------</span></div>
+          </div>
+        </div>
+        <h2 class="section">CPU Status</h2>
+        <div class="card">
+          <div class="status-grid">
+            <div class="status"><span class="txt"><small>Execution State</small><strong>—</strong></span><i class="dot" style="background: var(--muted);"></i></div>
+            <div class="status"><span class="txt"><small>Core</small><strong>Cortex-M3</strong></span><i class="dot"></i></div>
+            <div class="status"><span class="txt"><small>Program Counter</small><strong class="mono">0x--------</strong></span><i class="dot" style="background: var(--muted);"></i></div>
+            <div class="status"><span class="txt"><small>Stack Pointer</small><strong class="mono">0x--------</strong></span><i class="dot" style="background: var(--muted);"></i></div>
+          </div>
+          <p class="note plain" style="margin-top: 14px;">This page is a visual placeholder in the app as well; the CPU page is not connected to the backend yet.</p>
+        </div>
+      </section>
+
+      <section class="page" id="page-memory" aria-labelledby="h-memory">
+        <div class="page-head">
+          <div>
+            <h1 id="h-memory">Memory</h1>
+            <p class="sub">LPC1768 memory overview and inspection</p>
+          </div>
+          <span class="badge">Preview placeholder</span>
+        </div>
+        <div class="split-2" style="margin-top: 16px;">
+          <div class="card"><h3 class="card-title">Flash</h3><p class="mono" style="margin: 0; color: var(--muted);">0x00000000</p><strong>512 KB</strong></div>
+          <div class="card"><h3 class="card-title">SRAM</h3><p class="mono" style="margin: 0; color: var(--muted);">0x10000000</p><strong>32 KB</strong></div>
+        </div>
+        <h2 class="section">Memory Regions</h2>
+        <div class="card">
+          <table class="table">
+            <thead><tr><th>Region</th><th>Start Address</th><th>End Address</th><th>Size</th></tr></thead>
+            <tbody>
+              <tr><td>Flash</td><td class="mono">0x00000000</td><td class="mono">0x0007FFFF</td><td>512 KB</td></tr>
+              <tr><td>SRAM</td><td class="mono">0x10000000</td><td class="mono">0x10007FFF</td><td>32 KB</td></tr>
+              <tr><td>Peripheral</td><td class="mono">0x20000000</td><td class="mono">0x2009FFFF</td><td>Peripheral Space</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <h2 class="section">Memory Viewer</h2>
+        <div class="card">
+          <p class="caption" style="margin: 0 0 12px;">Memory inspection is not connected to the backend; the viewer is a visual placeholder.</p>
+          <div class="editor">0x00000000   -- -- -- -- -- -- -- --
+0x00000008   -- -- -- -- -- -- -- --
+0x00000010   -- -- -- -- -- -- -- --
+0x00000018   -- -- -- -- -- -- -- --</div>
+        </div>
+      </section>
+
+      <section class="page" id="page-logs" aria-labelledby="h-logs">
+        <div class="page-head">
+          <div>
+            <h1 id="h-logs">Logs</h1>
+            <p class="sub">Simulation events, GPIO activity, and system messages</p>
+          </div>
+          <span class="badge">Preview placeholder</span>
+        </div>
+        <div class="grid grid-3" style="margin-top: 16px;">
+          <div class="card"><h3 class="card-title">Total Events</h3><strong style="font-size: 24px;">—</strong></div>
+          <div class="card"><h3 class="card-title">GPIO Events</h3><strong style="font-size: 24px;">—</strong></div>
+          <div class="card"><h3 class="card-title">Errors</h3><strong style="font-size: 24px;">—</strong></div>
+        </div>
+        <h2 class="section">Log panel</h2>
+        <div class="card">
+          <div class="editor">No events recorded. The log page is a visual placeholder; simulation events are reported by the desktop app.</div>
+        </div>
+      </section>
+
+      <section class="page" id="page-ide" aria-labelledby="h-ide">
+        <div class="page-head">
+          <div>
+            <h1 id="h-ide">IDE Workspace</h1>
+            <p class="sub">Projects, editor tabs and the build console</p>
+          </div>
+          <span class="badge">Preview placeholder</span>
+        </div>
+        <div class="split" style="margin-top: 16px;">
+          <div class="stack">
+            <div class="card">
+              <div class="row-head">
+                <h3>Project Explorer</h3>
+              </div>
+              <div class="files">
+                <button class="file" type="button" data-toast="The file explorer is a visual placeholder in this preview."><span class="dir">▾</span><svg width="15" height="15"><use href="#i-folder"/></svg>lab6_blink</button>
+                <button class="file" type="button" data-toast="The file explorer is a visual placeholder in this preview." style="padding-left: 24px;"><span class="dir">▾</span><svg width="15" height="15"><use href="#i-folder"/></svg>src</button>
+                <button class="file" type="button" aria-pressed="true" style="padding-left: 42px;"><svg width="15" height="15"><use href="#i-file-c"/></svg>main.c</button>
+                <button class="file" type="button" data-toast="The file explorer is a visual placeholder in this preview." style="padding-left: 42px;"><svg width="15" height="15"><use href="#i-file-c"/></svg>startup.s</button>
+                <button class="file" type="button" data-toast="The file explorer is a visual placeholder in this preview." style="padding-left: 24px;"><svg width="15" height="15"><use href="#i-doc"/></svg>linker.ld</button>
+              </div>
+            </div>
+            <div class="card">
+              <h3 class="card-title">Console</h3>
+              <div class="editor">Compilation and execution are performed by the desktop app's backend. Nothing is built in this preview.</div>
+            </div>
+          </div>
+          <div class="card">
+            <div class="tabs">
+              <button class="tab" type="button" aria-pressed="true">main.c</button>
+              <button class="tab" type="button" data-toast="Editor tabs are a visual placeholder in this preview.">startup.s</button>
+            </div>
+            <div class="editor"><span class="cm">// LPC1768 sample firmware</span>
+<span class="kw">#include</span> "LPC17xx.h"
+
+<span class="kw">int</span> main(<span class="kw">void</span>) {
+    LPC_GPIO1->FIODIR |= (1 &lt;&lt; 18);
+    <span class="kw">while</span> (1) {
+        LPC_GPIO1->FIOSET = (1 &lt;&lt; 18);
+        <span class="kw">for</span> (<span class="kw">volatile int</span> i = 0; i &lt; 100000; i++);
+        LPC_GPIO1->FIOCLR = (1 &lt;&lt; 18);
+        <span class="kw">for</span> (<span class="kw">volatile int</span> i = 0; i &lt; 100000; i++);
+    }
+}</div>
+            <p class="caption">The editor is read-only in this preview; the full workspace runs in the desktop app.</p>
+          </div>
+        </div>
+      </section>
+
+      <section class="page" id="page-settings" aria-labelledby="h-settings">
+        <div class="page-head">
+          <div>
+            <h1 id="h-settings">Settings</h1>
+            <p class="sub">Customize your LPC1768 Simulator experience</p>
+          </div>
+        </div>
+        <div class="split" style="margin-top: 18px;">
+          <div class="card">
+            <h3 class="card-title">Appearance</h3>
+            <div class="settings-tile">
+              <span class="ico"><svg width="18" height="18"><use href="#i-gear"/></svg></span>
+              <span class="txt"><strong>Interface Mode</strong><span id="mode-label">Dark interface</span></span>
+              <label class="switch">
+                <span class="sr-only">Light interface</span>
+                <input type="checkbox" id="theme-toggle">
+                <span class="track"></span>
+              </label>
+            </div>
+            <h3 class="card-title" style="margin-top: 16px;">Color Palette</h3>
+            <div class="palettes" id="palettes"></div>
+          </div>
+          <div class="card">
+            <h3 class="card-title">Interface</h3>
+            <div class="info-row"><span>Navigation</span><b>Collapsible sidebar</b></div>
+            <div class="info-row"><span>Layout</span><b>Responsive Desktop</b></div>
+            <div class="info-row"><span>Theme</span><b id="theme-name">Midnight</b></div>
+            <div class="info-row"><span>Runtime</span><b>Offline</b></div>
+            <h3 class="card-title" style="margin-top: 18px;">About this page</h3>
+            <p class="muted" style="margin: 0; font-size: 13px;">The palette switch and interface mode work on this page. Everything else is the interface model of the desktop application.</p>
+          </div>
+        </div>
+      </section>
+
+      <section class="page" id="page-about" aria-labelledby="h-about">
+        <div class="page-head">
+          <div>
+            <h1 id="h-about">About</h1>
+            <p class="sub">Student laboratory simulator for the mbed NXP LPC1768 (OM11043)</p>
+          </div>
+        </div>
+        <div class="split-2" style="margin-top: 18px;">
+          <div class="card">
+            <h3 class="card-title">Project</h3>
+            <div class="info-row"><span>Board</span><b>mbed NXP LPC1768 (OM11043)</b></div>
+            <div class="info-row"><span>MCU</span><b>NXP LPC1768</b></div>
+            <div class="info-row"><span>CPU core</span><b>ARM Cortex-M3</b></div>
+            <div class="info-row"><span>Backend</span><b>Unicorn 2.1.4 / Flask</b></div>
+            <div class="info-row"><span>Frontend</span><b>Flutter desktop</b></div>
+            <div class="pill-list">
+              <span class="pill">Unicorn</span>
+              <span class="pill">Flask</span>
+              <span class="pill">Flutter</span>
+              <span class="pill">Zig toolchain</span>
+              <span class="pill">UART1</span>
+            </div>
+          </div>
+          <div class="card">
+            <h3 class="card-title">Scope and limitations</h3>
+            <ul class="limits">
+              <li>Onboard LED polarity is not verified; the UI reports GPIO output levels only.</li>
+              <li>UART1 is an instantaneous byte pipe; baud timing, framing and interrupts are not modeled.</li>
+              <li>ADC, PWM, external circuits, Ethernet, Wi-Fi and Bluetooth are not implemented and are not presented as working.</li>
+              <li>ESP8266 support means UART1 communication and visualization only.</li>
+              <li>CPU, Memory and Logs pages are visual placeholders, connected neither in the app nor in this preview.</li>
+            </ul>
+            <p class="note plain" style="margin-top: 14px;">This is a tested digital subset of the board, not a cycle-accurate or complete replacement; no physical-board equivalence is claimed.</p>
+          </div>
+        </div>
+      </section>
+    </div>
+  </div>
+</div>
+
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+<script>
+  const palettes = {
+    midnight: { label: 'Midnight', primary: '#4F8CFF', dark: { bg: '#0B1120', surface: '#151C2C', surface2: '#1D2940', border: '#263248', text: '#F8FAFC', text2: '#CBD5E1', muted: '#94A3B8' }, light: { bg: '#F4F7FB', surface: '#FFFFFF', surface2: '#E8EEF8', border: '#D5DEED', text: '#172033', text2: '#475569', muted: '#64748B', primary: '#2563EB' } },
+    neonPink: { label: 'Neon Pink', primary: '#FF2D95', dark: { bg: '#12070E', surface: '#1E0B17', surface2: '#2B1021', border: '#54203D', text: '#FFF1F8', text2: '#F4B8D6', muted: '#B87B9B' }, light: { bg: '#FFF5FA', surface: '#FFFFFF', surface2: '#FFE5F0', border: '#F5C4D9', text: '#321321', text2: '#713D5A', muted: '#9C6A83', primary: '#E91E7A' } },
+    electricBlue: { label: 'Electric Blue', primary: '#00BFFF', dark: { bg: '#050D14', surface: '#091923', surface2: '#0E2634', border: '#17465A', text: '#E8FAFF', text2: '#B5E8F5', muted: '#78AFC0' }, light: { bg: '#F0FBFF', surface: '#FFFFFF', surface2: '#DFF7FF', border: '#B9E5F2', text: '#10242E', text2: '#3F6470', muted: '#668C99', primary: '#0099CC' } },
+    golden: { label: 'Golden', primary: '#FFC107', dark: { bg: '#100D05', surface: '#1C1709', surface2: '#2A220E', border: '#514118', text: '#FFF8E1', text2: '#E8D79C', muted: '#A9965F' }, light: { bg: '#FFFCF2', surface: '#FFFFFF', surface2: '#FFF4C9', border: '#EAD99B', text: '#332A12', text2: '#66582F', muted: '#8F7D49', primary: '#D99A00' } },
+    cyberPurple: { label: 'Cyber Purple', primary: '#9B5CFF', dark: { bg: '#0D0714', surface: '#170D21', surface2: '#241335', border: '#472866', text: '#F7F0FF', text2: '#D8BFF2', muted: '#9D7BB8' }, light: { bg: '#F8F3FF', surface: '#FFFFFF', surface2: '#F0E5FF', border: '#DCC7F2', text: '#241332', text2: '#5E4770', muted: '#856C98', primary: '#7C3AED' } },
+    matrix: { label: 'Matrix', primary: '#00E676', dark: { bg: '#030B06', surface: '#07150C', surface2: '#0D2415', border: '#1B4A29', text: '#E9FFF1', text2: '#A7D9B7', muted: '#639C73' }, light: { bg: '#F2FFF6', surface: '#FFFFFF', surface2: '#DDF5E5', border: '#B8DCC3', text: '#102418', text2: '#3F614A', muted: '#668472', primary: '#00A854' } },
+    ember: { label: 'Ember', primary: '#FF7043', dark: { bg: '#120806', surface: '#1F0E09', surface2: '#30160D', border: '#5A2B19', text: '#FFF3EE', text2: '#F2C1AE', muted: '#B98572' }, light: { bg: '#FFF6F2', surface: '#FFFFFF', surface2: '#FFE8DE', border: '#F0C9BA', text: '#321710', text2: '#70483B', muted: '#996F60', primary: '#E64A19' } }
+  };
+
+  const state = { palette: 'midnight', dark: true };
+  const root = document.documentElement;
+
+  function applyTheme() {
+    const palette = palettes[state.palette];
+    const mode = state.dark ? palette.dark : palette.light;
+    const values = {
+      '--bg': mode.bg,
+      '--surface': mode.surface,
+      '--surface-2': mode.surface2,
+      '--border': mode.border,
+      '--primary': mode.primary,
+      '--text': mode.text,
+      '--text-2': mode.text2,
+      '--muted': mode.muted
+    };
+    for (const [name, value] of Object.entries(values)) {
+      root.style.setProperty(name, value);
+    }
+    root.classList.toggle('light', !state.dark);
+    document.getElementById('mode-label').textContent = state.dark ? 'Dark interface' : 'Light interface';
+    document.getElementById('theme-name').textContent = palette.label;
+    document.getElementById('theme-toggle').checked = !state.dark;
+    for (const card of document.querySelectorAll('#palettes .palette')) {
+      card.setAttribute('aria-pressed', card.dataset.palette === state.palette ? 'true' : 'false');
+    }
+  }
+
+  const paletteGrid = document.getElementById('palettes');
+  for (const [key, palette] of Object.entries(palettes)) {
+    const card = document.createElement('button');
+    card.type = 'button';
+    card.className = 'palette';
+    card.dataset.palette = key;
+    card.setAttribute('aria-pressed', 'false');
+    const dot = document.createElement('span');
+    dot.className = 'dot';
+    dot.style.background = palette.primary;
+    card.appendChild(dot);
+    card.appendChild(document.createTextNode(palette.label));
+    card.addEventListener('click', () => {
+      state.palette = key;
+      applyTheme();
+    });
+    paletteGrid.appendChild(card);
+  }
+
+  document.getElementById('theme-toggle').addEventListener('change', (event) => {
+    state.dark = !event.target.checked;
+    applyTheme();
+  });
+
+  const pages = [...document.querySelectorAll('.page')];
+  const navButtons = [...document.querySelectorAll('#nav button')];
+
+  function showPage(id) {
+    for (const page of pages) {
+      page.classList.toggle('active', page.id === 'page-' + id);
+    }
+    for (const button of navButtons) {
+      if (button.dataset.page === id) button.setAttribute('aria-current', 'page');
+      else button.removeAttribute('aria-current');
+    }
+    document.querySelector('.viewport').scrollTop = 0;
+  }
+
+  for (const button of navButtons) {
+    button.addEventListener('click', () => showPage(button.dataset.page));
+  }
+
+  document.getElementById('collapse').addEventListener('click', () => {
+    document.body.classList.toggle('collapsed');
+  });
+
+  for (const action of document.querySelectorAll('[data-page-link]')) {
+    action.addEventListener('click', () => showPage(action.dataset.pageLink));
+  }
+
+  const toast = document.getElementById('toast');
+  let toastTimer = 0;
+
+  function say(message) {
+    toast.textContent = message;
+    toast.classList.add('show');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => toast.classList.remove('show'), 3200);
+  }
+
+  for (const item of document.querySelectorAll('[data-toast]')) {
+    item.addEventListener('click', () => say(item.dataset.toast));
+  }
+
+  const mapping = {
+    5: 'P0.9', 6: 'P0.8', 7: 'P0.7', 8: 'P0.6', 9: 'P0.0', 10: 'P0.1',
+    11: 'P0.18', 12: 'P0.17', 13: 'P0.15', 14: 'P0.16', 15: 'P0.23',
+    16: 'P0.24', 17: 'P0.25', 18: 'P0.26', 19: 'P1.30', 20: 'P1.31',
+    21: 'P2.5', 22: 'P2.4', 23: 'P2.3', 24: 'P2.2', 25: 'P2.1',
+    26: 'P2.0', 27: 'P0.11', 28: 'P0.10', 29: 'P0.5', 30: 'P0.4'
+  };
+  const uart = { 13: 'UART1 TX alternate function', 14: 'UART1 RX alternate function' };
+  const leds = { 'P1.18': 'LED1', 'P1.20': 'LED2', 'P1.21': 'LED3', 'P1.23': 'LED4' };
+
+  const pins = document.getElementById('pins');
+  const pinName = document.getElementById('pin-name');
+  const pinGpio = document.getElementById('pin-gpio');
+  const pinNote = document.getElementById('pin-note');
+
+  function selectPin(number) {
+    const gpio = mapping[number];
+    pinName.textContent = 'DIP pin ' + number;
+    pinGpio.textContent = gpio || 'unverified';
+    if (!gpio) {
+      pinNote.textContent = 'This pin has no approved GPIO mapping in the project, so nothing is claimed about it.';
+    } else if (uart[number]) {
+      pinNote.textContent = uart[number] + '. An external serial module crosses TX and RX, with a common ground.';
+    } else if (leds[gpio]) {
+      pinNote.textContent = 'Onboard ' + leds[gpio] + ', driven through a 220 ohm series resistor. Active polarity is not verified.';
+    } else {
+      pinNote.textContent = 'GPIO pin available to firmware on this board.';
+    }
+    for (const button of pins.children) {
+      button.setAttribute('aria-pressed', button.dataset.pin === String(number) ? 'true' : 'false');
+    }
+  }
+
+  for (let number = 1; number <= 40; number++) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = mapping[number] ? 'pin known' : 'pin';
+    button.dataset.pin = String(number);
+    button.setAttribute('aria-pressed', 'false');
+    button.textContent = number;
+    button.addEventListener('click', () => selectPin(number));
+    pins.appendChild(button);
+  }
+  selectPin(13);
+
+  applyTheme();
+</script>
+</body>
+</html>

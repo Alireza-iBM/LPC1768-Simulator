@@ -1,30 +1,23 @@
 ## Summary
 <!-- What does this PR change and why? -->
 
-## Module / owner
+## Scope
 - Module:
-- Owner:
 - Related issue:
 
-## Contract compatibility
-- Protocol version:
-- REST routes / WebSocket events changed:
-- Affected modules and owners notified:
+## Changes to public interfaces
+- Backend routes / JSON fields changed:
+- Modules affected:
 
-## Handoff
-- Files / public interfaces:
+## Verification
 - Clean checkout setup:
 - Run command:
 - Test command and actual result:
-- Example fixture / screenshot / log:
 - Known limitations:
-- Follow-up issues:
 
 ## Checklist
-- [ ] PR targets `develop`
+- [ ] PR targets `main`
 - [ ] Scope is one coherent task
 - [ ] Tests were run and results are stated accurately
-- [ ] Contract/schema/examples updated where needed
+- [ ] Docs and examples updated where needed
 - [ ] No secrets, binaries, local paths, or generated build output
-- [ ] Documentation and handoff notes updated
-- [ ] At least one other member reviewed the change

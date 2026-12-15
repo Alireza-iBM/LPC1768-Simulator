@@ -1,0 +1,414 @@
+                      +3.3V
+                                                                                           MBED-IF01
+                                               CFG6                                        IC1
+
+                                                                                      24     CFG0
+                                                                                      64     CFG1                                 FLASH_NRST        36             FLASH_NRST
+                                                                                      60     CFG2                                  FLASH_NCS        31             FLASH_SSEL                                        +3,3V
+                                                                                      56     CFG3                                  FLASH_SCK        27             FLASH_SCK
+                                                                                      52     CFG4                                 FLASH_MISO        29             FLASH_MISO
+                                                                                      20     CFG5                                 FLASH_MOSI        30             FLASH_MOSI
+                                    R5                                                41     CFG6
+                                    10k
+                                                                                                                                                                                              R2 10k                R1 10k
+                                                                                      62     XTAL1                              TARGET_TRST         16             TGT_TRST
+                                                                   12MHZ C1 100pF     61     XTAL2                               TARGET_TCK         12             TGT_TCK
+                                           +3.3V                                                                                 TARGET_TDO         8              TGT_TDO
+                                                                                                                                  TARGET_TDI        4              TGT_TDI
+                                                                                                                                 TARGET_TMS         48             TGT_TMS
+                                                                                      23     VDD-1                              TARGET_RTCK         44             TGT_RTCK
+                                                                                      43     VDD-2                            TARGET_NRESET         32
+                                                                                      51     VDD-3                                                                 TGT_NRESET
+                                                                                      49     VDD-4
+                                                                                      63     VDD-5                                 TARGET_ISP       28             TGT_SBL_ISP
+                                                   100k
+                                                                                       7                                                            33             TGT_SBL_RXD
+                                              R9                                             VDD-6                                TARGET_RXD
+                                                                                                                                                    34             TGT_SBL_TXD
+                                                                                                                                  TARGET_TXD
++3,3V                                                                                                                              TARGET_IRQ       15             TGT_JTAG_IRQ                                                                    +3,3V
+                                                                                      57                                                                 LED1
+                                                                                                                                                                                                       +3,3V
+                                                                                             RESET                                                                             R3
+                                                            IF_N_RST                                                              STATUS_LED        35
+                                                   C5                                                                                                    BLUE                         220R                          R7 10k
+      C2      C3      C4                                                               6     VSS-1                                        D+        10             IF_D+
+                                                                                      18                                                            11             IF_D-                                                            VBUS
+                                                   100nF                              25
+                                                                                             VSS-2                                        D-
+                                                                                                                                                    58                                                                                             R6   10k
+      100nF   100nF   100nF                                                                  VSS-3                                      VBUS                                                                        R8 100k
+                                                                                      42     VSS-4                               USB_CONNECT        17             IF_SCON
+                                                                                      50     VSS-5
+                                                                                      59     VSS-6                       TARGET_RESET_REQ1          45
+                                                                                                                         TARGET_RESET_REQ2          46
+                                                                              DIP24   19     NC0
+                                                                                                                                                            IF_NRESET_EXT                                                            IF_NRESET
+                                                                              DIP23   21
+                                                                                                                                                                              +3,3V
+                                                                                             NC1                                                                R4                                                                        SW1
+                                                                                      22     NC2
+                                                                                      40     NC3
+                                                                                      13                                                                        10k
+                                                                                             NC4
+                                                                                      14     NC5                                              IO0   47            DIP5
+                                                                                      37     NC6                                              IO1   55            DIP8
+                                                                                      38     NC7                                              IO2   2             DIP10
+                                                                                      39     NC8                                              IO3   53            DIP6
+                                                                                      26     NC9                                              IO4   54            DIP7
+                                                                                       3     NC10                                             IO5   1             DIP9
+                                                                                       5     NC11                                             IO6   9             DIP11
+
+
+
+                                                                                                                                                                                                       AT45DB161D
+                                                                                                                                                                           FLASH_MOSI         1                                 8    FLASH_MISO
+                       R10                                                                                                                                                                             SI             SO
+      D+ USB_D+                                                          IF_D+
+      D- USB_D-               R11                                         IF_D-
+USB
+                                                                                              +3,3V                                                                        FLASH_SCK          2        SCK          GND         7
+      VBUS             33R                                               VBUS
+                              33R                                                                                                                                                                                                          C6
+      GND                                C7          C8                                                                                                                    FLASH_NRST         3        N_RST        VCC         6
+                                                                                                                 OSC1
+                                                                                                                                                                                                                                                        +3,3V
+                                                                                                                                                                                              4                                 5          100nF
+                                         18pF        18pF                                                                                                                  FLASH_SSEL                  N_CS        N_WP
+                                                             R12   1k5                     100nF
+                                                                                                                                                                                                               IC2
+                                                                                                                 VCC
+                                                                                             C9                  EN        CLK                                                                                 AT45DB161D
+                                                                                                                 GND                  12MHZ
+
+                              IF_SCON                              T1
+                                                                   BSS84
+                                                                                                                 ASE-12-D-C-T
+                                                                                                      This can drive 10x TTL loads,
+                                                                                                                                                                                             mbed
+                                                                                                      and drives both uC's                                                                   Project-Version:                mbed-005.1
+                                                                                                      Star routing for 12MHz signal                                                          Date / Time:                    26/08/2010 16:42:39
+                                                                                                      Decoupling cap close to OSC1
+                                                             +3,3V
+                                                                                                                                                                                             Sheet:                          1/5
+Power Supply Circuits
+
+                            R13
+                            NO FIT
+                             FPF2123
+                             IC3                                    +5V
+
+     VBUS            1    VIN           VOUT   5                                  D1
+                                                                                  BAT60A
+                     3    ON            ISET   4
+            C10
+                                  GND                         C11
+            100nF                                  R14   1k           R15   1k
+                                                              100nF
+                                2
+                                                                                           IN   K OUT                                                   EXT_3V3
+                                                                                                GND
+                                                                                                              C12
+                                                                                                  IC4
+                    0.1uF decoupling caps to be as close to VIn and Vout as possible              LD1117S33   10uF
+                    Rset = 460 / Ilim
+                    1k = 460mA
+                    1k Resistor to load leakage
+                                                                                                                      +3,3V
+
+
+     VIN                                                                          D2       IN   K OUT                              D3                   VBATTERY
+                                                                                  BAT60A                                           BAT60A
+                                                                                                GND
+                                                                                                  IC5
+                                                                                                              C13                            D4
+                                                                                                  LD1117S33   100nF                          BAT60A
+
+
+
+
+     VBAT
+
+
+
+
+                                                                                                                          mbed
+                                                                                                                          Project-Version:        mbed-005.1
+                                                                                                                          Date / Time:            26/08/2010 16:42:39
+                                                                                                                          Sheet:                  2/5
+                                                                                                          IC6                                              LPC1768
+
+                                      TGT_TRST
+                                      TGT_TDI
+                                      TGT_TMS
+                                      TGT_TCK
+                                                                                                      4
+                                                                                                      2
+                                                                                                      3
+                                                                                                      5
+                                                                                                           TRST_N
+                                                                                                           TDI
+                                                                                                           TMS/SWDIO
+                                                                                                                                       TGT_P1.0
+                                                                                                                                       TGT_P1.1
+                                                                                                                                       TGT_P1.4
+                                                                                                                                       TGT_P1.8
+                                                                                                                                                      95
+                                                                                                                                                      94
+                                                                                                                                                      93
+                                                                                                                                                      92
+                                                                                                                                                            P1.0/ENET-TXD0
+                                                                                                                                                            P1.1/ENET-TXD1
+                                                                                                                                                            P1.4/ENET-TX_EN
+                                                                                                                                                                                                            P0.0/CAN_RX1/TXD3/SDA1
+                                                                                                                                                                                                            P0.1/CAN_TX1/RXD3/SCL1
+                                                                                                                                                                                                                     P0.2/TXD0/AD0.7
+                                                                                                                                                                                                                                       46
+                                                                                                                                                                                                                                       47
+                                                                                                                                                                                                                                       98
+                                                                                                                                                                                                                                       99
+                                                                                                                                                                                                                                                 DIP9
+                                                                                                                                                                                                                                                 DIP10
+                                                                                                                                                                                                                                                 TGT_SBL_TXD
+                                                                                                                                                                                                                                                 TGT_SBL_RXD
+                                                                                                                                                                                                                                                                         Target
+                                                                                                           TCK/SWDCLK                                       P1.8/ENET_CRS                                           P0.3/RXD0/AD0.6
+                                      TGT_RTCK                                                      100    RTCK                        TGT_P1.9       91    P1.9/ENET_RXD0                          P0.4/I2SRX_CLK/CAN_RX2/CAP2.0      81        DIP30
+                                      TGT_TDO                                                         1    TDO/SWO                     TGT_P1.10      90    P1.10/ENET_RXD1                          P0.5/I2SRX_WS/CAN_TX2/CAP2.1      80        DIP29
+                                      TGT_NRESET                                                     17    NRESET                      TGT_P1.14      89    P1.14/ENET-RX_ER                           P0.6/I2SRX_SDA/SSEL1/MAT2.0     79        DIP8
++A3,3V                                                                                               14    RSTOUTN                     50MHZ          88    P1.15/ENET-RX_CLK                           P0.7/I2STX_CLK/SCK1/MAT2.1     78        DIP7
+     L1 - Coilcraft 0603PS-103KLB                                                                                                      TGT_P1.16      87    P1.16/ENET-MDC                              P0.8/I2STX_WS/MISO1/MAT2.2     77        DIP6
+                                                                                                    10     VDDA                        TGT_P1.17      86    P1.17/ENET-MDIO                            P0.9/I2STX_SDA/MOSI1/MAT2.3     76        DIP5
+    C14                                                                                             12     VREFP                       LED-1          32    P1.18/USB_UP/PWM1.1/CAP1.0                       P0.10/TXD2/SDA2/MAT3.0    48        DIP28
+                                                                                                                                                      33    P1.19/MC0A/USB_PPWR/CAP1.1                       P0.11/RXD2/SCL2/MAT3.1    49        DIP27
+                                                                                                                                       LED-2          34    P1.20/MCFB0/PWM1.2/SCK0
+    1uF                                                                                             15                                                35
+                                                                                                                                       LED-3
+                                                                                  10uH
+                                                                                                           VREFN                                            P1.21/MCABORT/PWM1.3/SSEL0
+          +3,3V                                                                                     11     VSSA                                       36    P1.22/MC0B/USB_PWRD/MAT1.0
+                                       L1                                                                                              LED-4          37    P1.23/MCFB1/PWM1.4/MISO0                           P0.15/TXD1/SCK0/SCK     62        DIP13
+                                                                                                    42     VDDREG3.3V                                 38    P1.24/MCFB2/PWM1.5/MOSI0                          P0.16/RXD1/SSEL0/SSEL    63        DIP14
+                                                                                                    84     VDDREG3.3V                  LED_LINK       39    P1.25/MC1A/MAT1.1                                 P0.17/CTS1/MISO0/MISO    61        DIP12
+                                                                                                                                       LED_SPEED      40    P1.26/MC1B/PWM1.6/CAP0.0                        P0.18/DCD1/MOSI0/MOSI1     60        DIP11
+                                                                                                                                       ETH_OSC_EN     43    P1.27/CLKOUT/USB_OVRCR/CAP0.1                   P0.19/DSR1/MCICLK/SDA1     59
+                                                                                                                                       ETH_RST        44    P1.28/MC2A/PCAP1.0/MAT0.0                                P0.20/DTR1/SCL1   58
+                                                                                                                                                      45    P1.29/MC2B/PCAP1.1/MAT0.1                              P0.21/RI1/CAN_RX1   57
++3,3V                                                                                               96     VDD3.3V                     DIP19          21    P1.30/VBUS/AD0.4                                     P0.22/RTS1/CAN_TX1    56
+                                                                                                    71     VDD3.3V                     DIP20          20    P1.31/SCK1/AD0.5                           P0.23/AD0.0/I2SRX_CLK/CAP3.0    9         DIP15
+
+
+
+
+                                       One cap per VDD3.3V pin
+                                                                                                    54     VDD3.3V
+
+
+
+
+            100nF 100nF 100nF 100nF
+                                                                                                    28     VDD3.3V                     DIP26          75    P2.0/PWM1.1/TXD1/TRACECLK                  P0.24/AD0.1/I2SRX_WS/CAP3.1     8         DIP16                                TGT_D+
+                                                                                                                                                                                                                                                                                R16
+    C15                                                                                                                                DIP25          74    P2.1/PWM1.2/RXD1                            P0.25/AD0.2/I2SRX_SDA/TXD3     7         DIP17
+                                                                                                                                       DIP24          73    P2.2/PWM1.3/CTS1/TRACEDATA3                      P0.26/AD0.3/AOUT/RXD3     6         DIP18
+                                                                                                                                       DIP23          70                                                                               25                                       33R
+                                                                                                                                                            P2.3/PWM1.4/DCD1/TRACEDATA2                        P0.27/SDA0/USB_SDA
+    C16                                                                                                                                DIP22          69    P2.4/PWM1.5/DSR1/TRACEDATA1                         P0.28/SCL0/USB_SCL     24
+                                                                                                                                       DIP21          68    P2.5/PWM1.6/DTR1/TRACEDATA0                                P0.29/USB_D+    29                                             TGT_D-
+                                                                                                    13                                                67                                                                               30                                       R17
+                                                                                                           NC                                               P2.6/PCAP1.0/RI1/TRACECLK                                  P0.30/USB_D-
+    C17                                                                                  * Note 1                                                     66    P2.7/CAN_RX2/RTS1                                                                                                   33R
+
+
+
+
+                                       The Tant goes on the corner nearest VREF
+                                                                                                                                                                                                                                                       R18
+                                                                                                                                                    65
+    C20                                                                                                                                TGT_SCON     64
+                                                                                                                                                            P2.8/CAN_TX2/TXD2                                                                                1k5        C18   C19
+                                                                                                                                                            P2.9/USB_CONNECT/RXD2
+                                                                                                                                       TGT_SBL_ISP 53       P2.10/EINT0N/NMI                                                                                            18pF 18pF
+                                                                                                                                                    52      P2.11/EINT1N/I2STX_CLK
+                                                                                                                                                    51      P2.12/EINT2N/I2STX_WS
+                                                                                                                                       TGT_JTAG_IRQ 50      P2.13/EINT3N/I2STX_SDA                                                          TGT_SCON            T2
+                                                                                                    83     VSS                                                                                                                                                  BSS84
+                                                                                                    41     VSS
+        10uF                                                                                        97     VSS
+                                                                                                    72     VSS
+     C21                                                                                            55     VSS
+                                                                                                    31     VSS
+
+
+                                                                                                                                R19    BLUE
+                                                                                                                        LED-1
+                                       VBATTERY                                                     19     VBAT                 220R                                                                                                                     +3,3V
+ "AC" series capacitors for 18pF                                                                                                       LED2           27    P3.25/MAT0.0/PWM1.2
+                X2                                                                                                                     BLUE           26    P3.26/STCLK/MAT0.1/PWM1.3
+18pF                                                                                                                            R20
+C22             FC-135                                                                                                  LED-2
+                                                                                                    16     RTCX1                220R                                                                                                   82
+                                                                                                                                       LED3                                                             P4.28/RX_MCLK/MAT2.0/TXD3
+                                                                                                    18     RTCX2                                                                                        P4.29/TX_MCLK/MAT2.1/RXD3      85
+                                                            FC135
+        C23                                                                       X2                                         220R      BLUE
+                                                                                                    22     X1           LED-3
+        18pF
+
+                                                                                      C24
+                                                                                                    23     X2
+                                                                                                                              R21
+                                                                                                                                       LED4                                                                                                  mbed
+                                                                                    100pF                                    220R      BLUE
+                                                                                            12MHZ
+                                                                                                                        LED-4                                                                                                                Project-Version:      mbed-005.1
+                                                                                                                              R22
+                                                                                                                                                                                                                                             Date / Time:          26/08/2010 16:42:39
+                                                                                                                                       LED5
+                                                                                                                                                    * Note 1 - Thi sis connected to VDD3v3 so that the LPC2368 will work on the same PCB     Sheet:                3/5
+  Ethernet Phy                                                                                    +3,3V
+
+
+                                                                                                          C25                             C26
+                                                                                                          10uF                      100nF
+
+
+                                  +3,3V           OSC2
+         +3,3V
+
+                                                                                                                          ETH_RST
+                                                 VCC
+                                                 EN          CLK                                                                                                        R23
+             C27                                 GND
+                           ETH_OSC_EN
+                                                                                                                   LED_LINK
+                                                  ASE-50-D-C-T                                                                                                          4K87
+             100nF
+                                                                                                     TGT_P1.16
+                                                                                          50MHZ                                                                              100nF
+                                                                                                                 LED_SPEED
+                                                                                                                                                                       C28
+                                                                                                     TGT_P1.17
+Decoupling cap close to OSC2
+
+                                                                                  29
+                                                                                          28
+                                                                                          27
+                                                                      IC7
+                                                                                                                                                                             10uF
+                                                                                          1
+                                                                                          25
+                                                                                          24
+                                                                                          23
+                                                                                                                                                                       C29
+                                                                                          22
+                                                                                          21
+                                                  PFBOUT                                                                                                                             +3,3V
+
+                                                                                                                                                                                                               49.9R
+                                                                                                        X1
+                                                                                   DGND                                                                                                                  R24
+                                                                                                        X2                                                                                                         +3,3V
+
+                                                                                                                                                              PFBOUT
+                                                 C30                                              IOVDD33
+                                                   100nF                                              MDC
+                                                                     30     PFBIN2                   MDIO                                       RBIAS   20                              C31
+                                                                     31     RX_CLK                RESET_N                                     PFBOUT    19
+                                           R25
+                                   +3,3V
+                                                                     32                       LED_LINK/AN0                                              18
+                                                                            RX_DV/MII_MODE  LED_SPEED/AN1                                     AVDD33                                    100nF
+                                                  TGT_P1.8           33
+                                                                                                                                                                                                               49.9R
+                                           2k2                              CRS/CRS_DV/LED_CFG                                                                                                                            C32
+                                                                                                                                                                             100nF                       R26
+                                                  TGT_P1.14          34     RX_ER/MDIX_EN                                                                                                                                                   TD+
+                                                                     35     COL/PHYAD0                                                         AGND     17             C33                                                100nF
+                                                  TGT_P1.9           36     RXD_0/PHYAD1                                                      PFBIN1    16 PFBOUT
+                                                  TGT_P1.10          37     RXD_1/PHYAD2     DP83848J                                           TD+     15                                                                                  TD-
+                                                                     38     RXD_2/PHYAD3                                                         TD-    14
+                                                                     39     RXD_3/PHYAD4                                                       AGND     13
+                                                                     40     IOGND                                                               RD+     12                                                                                  RD+
+                                   +3,3V
+                                                                     26     IOVDD33
+                                                                                   TX_CLK
+                                                                                                                                                 RD-    11
+
+                                                             100nF
+                                                                                   TX_EN
+                                                                                   TXD_0
+
+                                                                                                                                     GNDPAD
+                                                       C34
+                                                                                   TXD_1
+
+                                                                                                                                                                                                               49.9R
+                                                                                   TXD_2                                                                                                                                  C35
+                                                                                   TXD_3
+                                                                                                                                                                                                         R27                                RD-
+                                                                                   RESERVED
+                                                                                   RESERVED
+                                                                                   RESERVED                                                                                                                               100nF
+                                                                                   2
+                                                                                                                                    DAP
+                                                                                   3
+                                                                                   4
+                                                                                   5
+                                                                                   6
+                                                                                   7
+                                                                                   8
+                                                                                   9
+                                                                                  10
+
+                                                                                       TGT_P1.4                                                                                                          R28   49.9R   +3,3V
+                                                                                       TGT_P1.0
+                                                                                       TGT_P1.1
+
+                                                                                                                                                                                                    Route with matched signal traces
+
+
+
+                                                                                                                                                                                                mbed
+                                                                                                                                                                                                Project-Version:           mbed-005.1
+                                                                                                                                                                                                Date / Time:               26/08/2010 16:42:39
+                                                                                                                                                                                                Sheet:                     4/5
+DIP Pinout
+
+
+
+                             IC8
+                             Gnd                          Vout             EXT_3V3
+             VIN             Vin                            Vu              +5V
+             VBAT            Vb                             IF-   IF_D-
+             IF_NRESET_EXT   nR                            IF+    IF_D+
+
+
+
+
+                                   mbed Microcontroller
+                    DIP5     5                            RD-     RD-
+                    DIP6     6                            RD+     RD+
+                    DIP7     7                             TD-    TD-
+                    DIP8     8                            TD+     TD+
+                    DIP9     9                               D-   TGT_D-
+                    DIP10    10                             D+    TGT_D+
+                    DIP11    11                             30    DIP30
+                    DIP12    12                             29    DIP29
+                    DIP13    13                             28    DIP28
+                    DIP14    14                             27    DIP27
+                    DIP15    15                             26    DIP26
+                    DIP16    16                             25    DIP25
+                    DIP17    17                             24    DIP24
+                    DIP18    18                             23    DIP23
+                    DIP19    19                             22    DIP22
+                    DIP20    20                             21    DIP21
+
+
+
+
+                                                                                  mbed
+                                                                                  Project-Version:   mbed-005.1
+                                                                                  Date / Time:       26/08/2010 16:42:39
+                                                                                  Sheet:             5/5
+
