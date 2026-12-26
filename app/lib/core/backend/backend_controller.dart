@@ -562,7 +562,13 @@ class BackendProcess {
       try {
         process = await Process.start(
           candidate,
-          [if (candidate == 'py') '-3', '-m', 'simulator.server', '--desktop'],
+          [
+            if (candidate == 'py') '-3',
+            if (candidate == bundledPython) '-B',
+            '-m',
+            'simulator.server',
+            '--desktop',
+          ],
           workingDirectory: backendDirectory,
           environment: environment,
         );
