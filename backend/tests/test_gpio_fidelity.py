@@ -6,6 +6,7 @@ Reserved/unbonded pins and undefined reads from WO FIOCLR are not asserted.
 """
 import random
 import struct
+from pathlib import Path
 
 import pytest
 
@@ -117,11 +118,15 @@ def test_pinmux_direction_and_pull_modes_over_all_bonded_pins(probe, port, recor
         vector_log(m, f'port{port}/pin{pin}/output', bit, actual, {'latch': 1, 'direction': 1},
                    6, 'NXP UM10360 GPIO FIODIR output latch')
         assert actual == bit
-        # Selecting another function disconnects the GPIO driver from LED loads.
+        # Selecting another function disconnects the GPIO latch. In the
+        # reset-powered UARTs, TXD0/TXD1 mark high and DTR1/RTS1 are inactive high.
         write_read(m, mux, 1 << shift, mux)
-        vector_log(m, f'port{port}/pin{pin}/mux', None, m.pin_output(port, pin), {'function': 1},
-                   6, 'NXP UM10360 PINSEL controls alternate function versus GPIO driver')
-        assert m.pin_output(port, pin) is None
+        write_read(m, base + 0x1C, bit, base + 0x14)
+        expected = 1 if port == 0 and pin in (2, 15, 20, 22) else None
+        actual = m.pin_output(port, pin)
+        vector_log(m, f'port{port}/pin{pin}/mux', expected, actual, {'function': 1, 'latch': 0},
+                   6, 'NXP UM10360 PINSEL and UART idle output levels')
+        assert actual == expected
         # GPIO input mode with pull-up reads HIGH.
         write_read(m, mux, 0, mux)
         write_read(m, base, 0, base)
@@ -221,3 +226,95 @@ int main(void) {{volatile unsigned *b=(void*){BOX};unsigned seq=0,v={init};
                    7, 'ESD PDF pp28-29 LED counter exercises; independent 8-bit arithmetic oracle')
         assert actual == expected, (kind, step, value, m.snapshot())
         assert m.gpio[0].latch & 0xFF0 == value << 4
+
+
+@pytest.mark.parametrize("channel", range(4))
+def test_om11043_external_pin_routes_to_eint(channel):
+    m = Machine(Path("examples/idle.hex").read_text(), board_model="om11043")
+    m.board.patch({"op": "add", "a": "S1", "b": f"P2.{10 + channel}"})
+    m.observe()
+    flag = 1 << channel
+    m.write_word(m.SC + 0x148, flag)  # edge-sensitive, rising
+    m.write_word(m.SC + 0x14C, flag)
+    m.write_word(m.PIN + 0x10, 1 << (20 + 2 * channel))
+    assert m.read_word(m.SC + 0x140) == 0
+    m.board.patch({"op": "switch", "id": "S1"})
+    m.observe()
+    assert m.read_word(m.SC + 0x140) == flag
+    assert m.read_word(0xE000E200) == 1 << (18 + channel)
+    m.write_word(m.SC + 0x140, flag)
+    assert m.read_word(m.SC + 0x140) == 0
+    m.write_word(m.SC + 0x148, 0)  # active-high level
+    m.write_word(m.SC + 0x140, flag)
+    assert m.read_word(m.SC + 0x140) == flag
+    m.board.patch({"op": "switch", "id": "S1"})
+    m.observe()
+    m.write_word(m.SC + 0x140, flag)
+    assert m.read_word(m.SC + 0x140) == 0
+
+
+def test_gpio_edge_latches_for_both_ports_and_shares_eint3():
+    source = """
+    #include <LPC17xx.h>
+    #define LOG ((volatile unsigned *)0x10007000)
+    void EINT3_IRQHandler(void) {
+        LOG[0] = LPC_GPIOINT->IntStatus;
+        LOG[1] = LPC_GPIOINT->IO0IntStatR;
+        LOG[2] = LPC_GPIOINT->IO2IntStatF;
+        LOG[3] = LPC_SC->EXTINT;
+        LPC_GPIOINT->IO0IntClr = LOG[1];
+        LPC_GPIOINT->IO2IntClr = LOG[2];
+        LPC_SC->EXTINT = LOG[3];
+    }
+    int main(void) {
+        LPC_GPIO0->FIOMASK = 1 << 4;
+        LPC_PINCON->PINSEL4 = 1 << 26;
+        LPC_SC->EXTMODE = 8;
+        LPC_SC->EXTPOLAR = 8;
+        LPC_GPIOINT->IO0IntEnR = 1 << 4;
+        LPC_GPIOINT->IO2IntEnF = 1 << 12;
+        NVIC_EnableIRQ(EINT3_IRQn);
+        while (1) {}
+    }
+    """
+    m = Machine(Compiler().compile(source).hex, board_model="om11043")
+    m.board.patch({"op": "switch", "id": "S2"})
+    for a, b in (("S1", "P0.4"), ("S1", "P2.13"), ("S2", "P2.12")):
+        m.board.patch({"op": "add", "a": a, "b": b})
+    m.run(5000)
+    assert m.read_word(m.GPIOINT) == 0
+    m.board.patch({"op": "switch", "id": "S1"})
+    m.board.patch({"op": "switch", "id": "S2"})
+    m.observe()
+    assert m.read_word(m.GPIOINT) == 5
+    assert m.read_word(m.GPIOINT + 4) == 1 << 4
+    assert m.read_word(m.GPIOINT + 0x28) == 1 << 12
+    assert m.read_word(m.SC + 0x140) == 8
+    for _ in range(3):
+        m.run(5000)
+    log = m.uc.mem_read(0x10007000, 16)
+    assert [int.from_bytes(log[i:i+4], "little") for i in range(0, 16, 4)] == [5, 16, 4096, 8]
+    assert m.irq_count == 1
+    assert m.read_word(m.GPIOINT) == m.read_word(m.SC + 0x140) == 0
+
+
+def test_repeater_remembers_last_level_and_reserved_pads_do_not_drive():
+    m = Machine(Path("examples/idle.hex").read_text(), board_model="om11043")
+    gpio = 0x2009C000
+    m.write_word(m.PIN + 0x40, (1 << 8) | (3 << 24))
+    assert m.read_word(m.PIN + 0x40) == 1 << 8
+    assert m.read_word(gpio + 0x14) & (1 << 4)
+    m.board.patch({"op": "add", "a": "G", "b": "P0.4"})
+    m.observe()
+    m.board.patch({"op": "remove", "a": "G", "b": "P0.4"})
+    m.observe()
+    assert not m.read_word(gpio + 0x14) & (1 << 4)
+    m.board.patch({"op": "add", "a": "V", "b": "P0.4"})
+    m.observe()
+    m.board.patch({"op": "remove", "a": "V", "b": "P0.4"})
+    m.observe()
+    assert m.read_word(gpio + 0x14) & (1 << 4)
+    m.write_word(gpio, 1 << 12)
+    m.write_word(gpio + 0x18, 1 << 12)
+    assert m.read_word(gpio) == 0
+    assert m.pin_output(0, 12) is None

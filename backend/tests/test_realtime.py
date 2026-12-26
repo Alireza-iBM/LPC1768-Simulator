@@ -97,8 +97,10 @@ def test_frequency_and_power_changes_account_time_at_old_rate(firmware):
     assert m.read_word(TIMER0 + 8) == 5
     m.write_word(Machine.SC + 0xC4, m.regs[Machine.SC + 0xC4] & ~2)
     clock.advance(1_000_000_000)
-    assert m.read_word(TIMER0 + 8) == 5
+    assert m.read_word(TIMER0 + 8) == 0  # powered-off APB access
+    m.write_word(TIMER0 + 8, 123)  # ignored while gated
     m.write_word(Machine.SC + 0xC4, m.regs[Machine.SC + 0xC4] | 2)
+    assert m.read_word(TIMER0 + 8) == 5
     clock.advance(1_000_000)
     assert m.read_word(TIMER0 + 8) == 9
 
@@ -108,10 +110,15 @@ def test_match_flag_requires_mr0i_and_is_cleared_by_writing_one(firmware):
         m, clock = start(firmware, f'''int main(void) {{LPC_TIM0->PR=24999;
           LPC_TIM0->MR0=1;LPC_TIM0->MCR={mcr};LPC_TIM0->TCR=1;while(1) {{}}}}''')
         clock.advance(1_000_000)
+        assert m.read_word(TIMER0 + 8) == 1
+        assert m.read_word(TIMER0) == 0
+        clock.advance(40)  # one 25 MHz PCLK after TC reaches MR0
         assert m.read_word(TIMER0) == (mcr & 1)
-        assert m.read_word(TIMER0 + 8) == 0
         m.write_word(TIMER0, 1)
         assert m.read_word(TIMER0) == 0
+        clock.advance(999_960)
+        assert m.read_word(TIMER0 + 8) == 0
+        assert m.read_word(TIMER0) == 0  # W1C does not replay the same match
 
 
 def test_large_host_gap_batches_matches_without_losing_reset_or_other_flags(firmware):
@@ -119,7 +126,7 @@ def test_large_host_gap_batches_matches_without_losing_reset_or_other_flags(firm
       LPC_TIM0->MR0=10;LPC_TIM0->MR1=8;LPC_TIM0->MCR=3|(1u<<3);
       LPC_TIM0->TCR=1;while(1) {}}''')
     clock.advance(3_600_000_000_000)
-    assert m.read_word(TIMER0 + 8) == 0
+    assert m.read_word(TIMER0 + 8) == (3_600 * 25_000_000) % 11
     assert m.read_word(TIMER0) == 3
 
 
@@ -137,8 +144,10 @@ def test_realtime_match_interrupt_executes_actual_handler(firmware):
       LPC_TIM0->IR=1;(*(volatile unsigned*)0x10007000)++;}
       int main(void) {LPC_TIM0->PR=24999;LPC_TIM0->MR0=10;
       LPC_TIM0->MCR=3;LPC_TIM0->TCR=1;NVIC_EnableIRQ(TIMER0_IRQn);while(1) {}}''')
+    clock.advance(10_000_040)  # first match at TC=10 plus one PCLK
     for expected in range(1, 4):
-        clock.advance(10_000_000)
+        if expected > 1:
+            clock.advance(11_000_000)  # TC holds 0 through 10
         for _ in range(4):
             m.run(1000)
         assert struct.unpack('<I', bytes(m.uc.mem_read(MAILBOX, 4)))[0] == expected
@@ -208,7 +217,10 @@ def test_multiplex_blanking_uses_firmware_dwell_and_expires_by_active_time():
 
 @pytest.mark.parametrize('source,frequency', [(0, 4_000_000), (1, 12_000_000), (2, 32_768)])
 def test_bypassed_pll_uses_selected_oscillator_and_cpu_divider(firmware, source, frequency):
-    m, clock = start(firmware, f'''int main(void) {{LPC_SC->PLL0CON=0;
+    m, clock = start(firmware, f'''int main(void) {{LPC_SC->PLL0CON=1;
+      LPC_SC->PLL0FEED=0xAA; LPC_SC->PLL0FEED=0x55;
+      LPC_SC->PLL0CON=0;
+      LPC_SC->PLL0FEED=0xAA; LPC_SC->PLL0FEED=0x55;
       LPC_SC->CLKSRCSEL={source};LPC_SC->CCLKCFG=1;while(1) {{}}}}''')
     assert m.core_clock_hz() == frequency // 2
 

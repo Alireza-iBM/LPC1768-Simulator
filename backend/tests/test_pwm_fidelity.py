@@ -143,7 +143,7 @@ def test_pwm_open_drain_releases_high_output_and_cannot_power_led():
     assert m.pin_output(1, 23) == 0
 
 
-def test_unsupported_external_counter_does_not_report_periodic_pwm():
+def test_external_counter_does_not_claim_a_frequency_without_input_edges():
     m, clock = setup()
     m.write_word(m.PWM + 0x70, 1)
     advance(m, clock, 2000)

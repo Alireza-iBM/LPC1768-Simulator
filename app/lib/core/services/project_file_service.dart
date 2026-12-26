@@ -1,4 +1,3 @@
-
 import 'dart:io';
 
 import 'package:path/path.dart' as p;
@@ -49,12 +48,6 @@ class ProjectFileService {
         projectPath,
         'src/startup.s',
         _startupFileContent,
-      );
-
-      await _writeFile(
-        projectPath,
-        'include/LPC17xx.h',
-        _headerFileContent,
       );
 
       await _writeFile(
@@ -153,25 +146,6 @@ Reset_Handler
     END
 ''';
 
-  static const String _headerFileContent = '''// LPC1768 Header File
-
-#ifndef LPC17XX_H
-#define LPC17XX_H
-
-typedef struct {
-    volatile unsigned int FIODIR;
-    volatile unsigned int RESERVED0[3];
-    volatile unsigned int FIOMASK;
-    volatile unsigned int FIOPIN;
-    volatile unsigned int FIOSET;
-    volatile unsigned int FIOCLR;
-} GPIO_TypeDef;
-
-#define LPC_GPIO1 ((GPIO_TypeDef *)0x2009C020)
-
-#endif
-''';
-
   static const String _linkerFileContent = '''/* LPC1768 Linker Script */
 
 MEMORY
@@ -214,7 +188,7 @@ $microcontroller
 ## Project Structure
 - src/main.c
 - src/startup.s
-- include/LPC17xx.h
+- include/ (LPC17xx.h is provided by the simulator)
 - linker.ld
 
 ''';

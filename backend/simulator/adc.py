@@ -14,6 +14,13 @@ class ADCPeripheral:
     BURST = 1 << 16
     PDN = 1 << 21
     CONTROL_MASK = 0x0F21FFFF
+    MAX_CLOCK_HZ = 13_000_000
+    INPUT_PINS = ((0, 23, 1), (0, 24, 1), (0, 25, 1), (0, 26, 1),
+                  (1, 30, 3), (1, 31, 3), (0, 3, 2), (0, 2, 2))
+    TRIGGER_PINS = {2: (2, 10, 1), 3: (1, 27, 3)}
+    MATCH_TRIGGERS = {(0x40004000, 1): 4, (0x40004000, 3): 5,
+                      (0x40008000, 0): 6, (0x40008000, 1): 7}
+
 
     def __init__(self, machine):
         self.machine = machine
@@ -24,6 +31,7 @@ class ADCPeripheral:
         self.sample = 0
         self.conversion_burst = False
         self.last_channel = -1
+        self.pin_trigger_level = None
         self.machine.regs.update({machine.ADC: 1,
                                   machine.ADC + 0xC: 0x100,
                                   machine.ADC + 0x34: 0xF00})
@@ -50,25 +58,76 @@ class ADCPeripheral:
         m = self.machine
         cr = m.regs[m.ADC]
         pclk_div = (4, 1, 2, 8)[(m.regs.get(m.SC + 0x1A8, 0) >> 24) & 3]
-        # One conversion needs 65 ADC clocks. Keep all arithmetic integral:
-        # offline budget is core clocks, realtime budget is ns * core Hz.
-        return 65 * (((cr >> 8) & 255) + 1) * pclk_div * (1_000_000_000 if m.realtime else 1)
+        adc_clocks = 64 if self.conversion_burst else 65
+        scale = 1_000_000_000 if m.realtime else 1
+        programmed = adc_clocks * (((cr >> 8) & 255) + 1) * pclk_div * scale
+        minimum = (adc_clocks * m.core_clock_hz() * scale + self.MAX_CLOCK_HZ - 1) // self.MAX_CLOCK_HZ
+        # Out-of-spec settings have no guaranteed hardware result. In the
+        # simulator bound throughput while preserving the programmed ADCR.
+        return max(programmed, minimum)
 
     def _begin(self, channel):
         m = self.machine
-        if channel not in (4, 5):
-            m._fail(f'Unsupported ADC channel {channel}; only AD0.4 and AD0.5 are wired.')
-            return
         self.channel = channel
+        self.conversion_burst = self._burst()
         self.period = self._period()
         self.remaining = self.period
-        self.conversion_burst = self._burst()
-        valid = m.function(1, 26 + channel) == 3 and (
-            channel != 4 or m.board.jumpers['JP18'] == '2-3')
-        voltage = m.board.pots[channel] if valid else 0.0
-        # Fig.28 places the first ideal transition at half an LSB and defines
-        # 1 LSB=(VREFP-VREFN)/4096. Equality uses the upper code by convention.
+        port, pin, func = self.INPUT_PINS[channel]
+        voltage = 0.0
+        if m.function(port, pin) == func:
+            if m.board_model == 'om11043':
+                voltage = m.board.analog_voltage(f'P{port}.{pin}') or 0.0
+            elif channel in (4, 5):
+                if channel == 5 or m.board.jumpers['JP18'] == '2-3':
+                    voltage = m.board.pots[channel]
+            else:
+                # ALS exposes digital wiring rather than arbitrary analog sources.
+                voltage = m.board.analog_voltage(f'P{port}.{pin}') or 0.0
+        # Fig.28 defines 1 LSB = (VREFP-VREFN)/4096 with a half-LSB first step.
         self.sample = min(4095, max(0, math.floor(voltage * 4096 / 3.3 + 0.5)))
+
+    @property
+    def trigger_source(self):
+        cr = self.machine.regs[self.machine.ADC]
+        return 0 if cr & self.BURST else (cr >> 24) & 7
+
+    def _start_selected(self):
+        selected = self.machine.regs[self.machine.ADC] & 255 or 1
+        self._begin((selected & -selected).bit_length() - 1)
+
+    def observe_trigger_pin(self, sample_gpio):
+        source = self.trigger_source
+        pad = self.TRIGGER_PINS.get(source)
+        if pad is None or self.machine.function(*pad[:2]) != pad[2]:
+            self.pin_trigger_level = None
+            return
+        port, pin, _ = pad
+        level = bool(self.machine._port_levels(port, sample_gpio(port)) & (1 << pin))
+        previous = self.pin_trigger_level
+        self.pin_trigger_level = level
+        if previous is not None and previous != level:
+            self._trigger(level)
+
+    def observe_match(self, base, channel, old, new, *, clocks_after=None, period=0, repetitions=1):
+        if self.MATCH_TRIGGERS.get((base, channel)) != self.trigger_source or old == new:
+            return
+        falling = bool(self.machine.regs[self.machine.ADC] & (1 << 27))
+        if new == falling:
+            if not period or repetitions < 2:
+                return
+            # The next toggle in a batch is the first with the required polarity.
+            clocks_after -= period
+            new = not new
+        timestamp = None if clocks_after is None else self.machine.timer_event_time(base, clocks_after)
+        self._trigger(new, timestamp)
+
+    def _trigger(self, rising, timestamp=None):
+        falling = bool(self.machine.regs[self.machine.ADC] & (1 << 27))
+        if rising == falling or not self._powered():
+            return
+        self.sync(timestamp)
+        if self.channel is None:
+            self._start_selected()
 
     def _complete(self):
         m = self.machine
@@ -101,8 +160,8 @@ class ADCPeripheral:
         if self._interrupt_asserted() and (new_conversion or self.machine.active_irq != 22):
             self.machine.pending_irq |= 1 << 22
 
-    def sync(self):
-        now = self._now()
+    def sync(self, timestamp=None):
+        now = self._now() if timestamp is None else max(self.last_time, timestamp)
         delta = max(0, now - self.last_time)
         self.last_time = now
         if not self._powered():
@@ -132,7 +191,7 @@ class ADCPeripheral:
                     # establish the current static samples and sticky overrun
                     # flags. Whole further scans have the same register state
                     # and phase, so skip them without billions of iterations.
-                    budget %= self._period() * len(channels)
+                    budget %= self.period * len(channels)
         if self.channel is not None:
             self.remaining -= budget
         self._request_interrupt()
@@ -156,6 +215,7 @@ class ADCPeripheral:
         return m.regs.get(m.ADC + offset, 0)
 
     def write(self, offset, value, mask):
+        previous_trigger = self.trigger_source
         self.sync()
         m = self.machine
         address = m.ADC + offset
@@ -171,6 +231,8 @@ class ADCPeripheral:
             self._request_interrupt()
             return
         m.adc_global &= ~self.DONE
+        if previous_trigger != self.trigger_source:
+            self.pin_trigger_level = None
         if not self._powered():
             self.channel = None
             self.remaining = 0
@@ -182,5 +244,4 @@ class ADCPeripheral:
             return
         cr = m.regs[address]
         if self._burst() or not cr & self.BURST and (cr >> 24) & 7 == 1:
-            selected = cr & 255 or 1
-            self._begin((selected & -selected).bit_length() - 1)
+            self._start_selected()

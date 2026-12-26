@@ -1,4 +1,3 @@
-
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -14,15 +13,18 @@ class ApiException implements Exception {
 }
 
 class BackendApi {
-  BackendApi({this.host = '127.0.0.1', this.port = 8765});
+  BackendApi({this.host = '127.0.0.1', this.port = 8765, this.instance});
 
   final String host;
   final int port;
+  final String? instance;
 
   final HttpClient _client = HttpClient()
     ..connectionTimeout = const Duration(seconds: 5);
 
   String get baseUrl => 'http://$host:$port';
+
+  void close() => _client.close(force: true);
 
   Future<Map<String, dynamic>> getInfo() => getJson('/api/info');
 
@@ -30,6 +32,9 @@ class BackendApi {
 
   Future<Map<String, dynamic>> getExample(String id) =>
       getJson('/api/examples/$id');
+
+  Future<Map<String, dynamic>> compileProject(Map<String, String> files) =>
+      postJson('/api/compile', {'files': files});
 
   Future<Map<String, dynamic>> compile(String source) =>
       postJson('/api/compile', {'source': source, 'language': 'c'});
@@ -40,11 +45,28 @@ class BackendApi {
   Future<Map<String, dynamic>> control(String action) =>
       postJson('/api/control', {'action': action});
 
-  Future<Map<String, dynamic>> uartReceive(String text) =>
-      postJson('/api/uart/receive', {'text': text});
+  Future<Map<String, dynamic>> getExerciseSource(String id) {
+    final encodedId = Uri.encodeComponent(id);
+    return getJson('/api/erts/$encodedId/source');
+  }
 
-  Future<Map<String, dynamic>> uartDrainTransmit() =>
-      postJson('/api/uart/transmit/read', {});
+  Future<Map<String, dynamic>> runExercise(
+    String id, {
+    String? source,
+    Map<String, String>? files,
+  }) =>
+      postJson('/api/erts/run', {'id': id, 'source': ?source, 'files': ?files});
+
+  Future<Map<String, dynamic>> cancelExercise(String id) =>
+      postJson('/api/erts/cancel', {'id': id});
+
+  Future<Map<String, dynamic>> uartReceive(String text, {int port = 1}) =>
+      postJson('/api/uart/receive', {
+        'text': text,
+        if (port != 1) 'port': port,
+      });
+  Future<Map<String, dynamic>> uartDrainTransmit({int port = 1}) =>
+      postJson('/api/uart/transmit/read', {if (port != 1) 'port': port});
 
   Future<Map<String, dynamic>> getJson(String path) async {
     return _request('GET', path, null);
@@ -72,6 +94,11 @@ class BackendApi {
       }
 
       final HttpClientResponse response = await request.close();
+      if (instance != null &&
+          response.headers.value('X-LPC-Desktop-Instance') != instance) {
+        unawaited(response.listen(null).cancel());
+        throw const ApiException(0, 'Response came from a different backend.');
+      }
       final String text = await response
           .transform(utf8.decoder)
           .join()
@@ -95,6 +122,8 @@ class BackendApi {
       throw ApiException(0, 'Backend request timed out: $path');
     } on SocketException catch (error) {
       throw ApiException(0, 'Backend is unreachable: ${error.message}');
+    } on HttpException catch (error) {
+      throw ApiException(0, 'Backend connection closed: ${error.message}');
     } on FormatException {
       throw ApiException(0, 'Backend returned an invalid JSON response.');
     }

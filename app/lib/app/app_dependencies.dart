@@ -4,9 +4,12 @@ import '../core/backend/backend_controller.dart';
 import '../core/repositories/project_repository.dart';
 import '../core/repositories/build_repository.dart';
 import '../core/repositories/simulation_repository.dart';
+import 'user_settings.dart';
 
 class AppDependencies {
+  static final projects = SessionProjectRepository();
   final BackendController backend;
+  final UserSettings? settings;
 
   final ProjectRepository projectRepository;
   final BuildRepository buildRepository;
@@ -14,15 +17,20 @@ class AppDependencies {
 
   const AppDependencies({
     required this.backend,
+    this.settings,
     required this.projectRepository,
     required this.buildRepository,
     required this.simulationRepository,
   });
 
-  factory AppDependencies.live(BackendController backend) {
+  factory AppDependencies.live(
+    BackendController backend, {
+    UserSettings? settings,
+  }) {
     return AppDependencies(
       backend: backend,
-      projectRepository: MockProjectRepository(),
+      settings: settings,
+      projectRepository: projects,
       buildRepository: LiveBuildRepository(backend),
       simulationRepository: LiveSimulationRepository(backend),
     );
@@ -31,9 +39,9 @@ class AppDependencies {
   factory AppDependencies.offline(BackendController backend) {
     return AppDependencies(
       backend: backend,
-      projectRepository: MockProjectRepository(),
-      buildRepository: MockBuildRepository(),
-      simulationRepository: MockSimulationRepository(),
+      projectRepository: projects,
+      buildRepository: LiveBuildRepository(backend),
+      simulationRepository: LiveSimulationRepository(backend),
     );
   }
 }

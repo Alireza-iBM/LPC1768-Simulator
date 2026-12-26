@@ -140,6 +140,27 @@ class Compiler:
             ),
         }
 
+    def compile_project(self, files):
+        if not isinstance(files, dict) or not 1 <= len(files) <= 256:
+            raise CompileError("Expected 1 to 256 project files.")
+        seen = set()
+        total = 0
+        for name, text in files.items():
+            if (not isinstance(name, str) or not isinstance(text, str)
+                    or len(name) > 200 or not name.lower().endswith((".c", ".h"))
+                    or name.casefold() in seen
+                    or any(not part or part.endswith((" ", "."))
+                           or any(ch in '<>:"|?*' or ord(ch) < 32 or ord(ch) == 92 for ch in part)
+                           for part in name.split("/"))):
+                raise CompileError(f"Invalid project file path or content: {name}")
+            seen.add(name.casefold())
+            total += len(text.encode("utf-8"))
+        if total > 2_000_000:
+            raise CompileError("Project sources exceed 2 MB.")
+        if not any(name.endswith(".c") for name in seen):
+            raise CompileError("Project contains no C source files.")
+        return self._build(files, "c")
+
     def compile(self, source: str, language: str = "c") -> Compilation:
         if language not in ("c", "asm"):
             raise CompileError("Language must be c or asm.")
@@ -149,6 +170,9 @@ class Compiler:
             or len(source.encode("utf-8")) > 256_000
         ):
             raise CompileError("C source must be nonempty and at most 256 KB.")
+        return self._build({"main.c": source}, language)
+
+    def _build(self, sources, language):
         if not self.command:
             raise CompileError(
                 "No Cortex-M3 compiler found. Install the project requirements including ziglang, set LPC_CLANG/LPC_GCC/LPC_ZIG, or upload HEX."
@@ -159,9 +183,21 @@ class Compiler:
             out = Path(td)
             if language == "asm":
                 from .assembly import translate
-                (out / "main.s").write_text(translate(source), encoding="utf-8")
+                (out / "main.s").write_text(translate(sources["main.c"]), encoding="utf-8")
             else:
-                (out / "main.c").write_text(source, encoding="utf-8")
+                units = []
+                includes = ["-I", ".", "-I", "./include"]
+                headers = set()
+                for name in sorted(sources):
+                    path = out / name
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    path.write_text(sources[name], encoding="utf-8")
+                    if name.lower().endswith(".c"):
+                        units.append("./" + name)
+                    else:
+                        headers.add(Path(name).parent.as_posix())
+                for folder in sorted(headers - {".", "include"}):
+                    includes.extend(["-I", "./" + folder])
             diagnostics = []
 
             def run(command):
@@ -194,7 +230,7 @@ class Compiler:
                 elf = (out / "firmware.elf").read_bytes()
                 return Compilation(elf_to_hex(elf, allow_sram=True), "\n".join(diagnostics).strip() or "Assembly compiled and linked.", elf, self.backend)
             if self.backend == "keil":
-                return self._compile_keil(out, run, diagnostics)
+                return self._compile_keil(out, run, diagnostics, units, includes)
             common = [
                 "-mcpu=cortex_m3" if self.backend == "zig" else "-mcpu=cortex-m3",
                 "-mthumb",
@@ -213,6 +249,8 @@ class Compiler:
                 "-fno-asynchronous-unwind-tables",
                 "-I",
                 TOOLCHAIN,
+                "-I",
+                TOOLCHAIN / "cmsis",
                 "-isystem",
                 TOOLCHAIN / "sysroot/include",
             ]
@@ -220,8 +258,14 @@ class Compiler:
                 common = ["-target", "thumb-freestanding-eabi", *common]
             elif self.backend == "clang":
                 common = ["--target=arm-none-eabi", "-fuse-ld=lld", *common]
+            objects = []
+            compile_flags = [flag for flag in common if flag != "-fuse-ld=lld"]
+            for index, unit in enumerate(units):
+                obj = f"unit{index}.o"
+                run([*self.command, *includes, *compile_flags, "-x", "c", "-c", unit, "-o", obj])
+                objects.append(obj)
             files = [
-                "main.c",
+                *objects,
                 *(
                     TOOLCHAIN / name
                     for name in ("startup.c", "system.c", "runtime.c", "syscalls.c")
@@ -255,7 +299,7 @@ class Compiler:
                 self.backend,
             )
 
-    def _compile_keil(self, out, run, diagnostics):
+    def _compile_keil(self, out, run, diagnostics, units, includes):
         flags = [
             "--cpu",
             "Cortex-M3",
@@ -270,7 +314,11 @@ class Compiler:
             self.root / "CMSIS/Include",
             "-c",
         ]
-        run([self.bin / "armcc.exe", *flags, "main.c", "-o", "main.o"])
+        objects = []
+        for index, unit in enumerate(units):
+            obj = f"unit{index}.o"
+            run([self.bin / "armcc.exe", *includes, *flags, unit, "-o", obj])
+            objects.append(obj)
         run(
             [
                 self.bin / "armcc.exe",
@@ -309,7 +357,7 @@ class Compiler:
                 "--library_type=microlib",
                 "startup.o",
                 "system.o",
-                "main.o",
+                *objects,
                 "-o",
                 "firmware.axf",
             ]

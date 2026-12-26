@@ -1,0 +1,110 @@
+{
+  "fa": {
+    "tutorial": [
+      {
+        "title": "این راهنما چه چیزی را پوشش می‌دهد؟",
+        "text": "UM10360 مرجع رجیسترهای LPC1768 از شرکت NXP است. از فهرست فصل‌ها استفاده کن یا نام رجیستر را در PDF جست‌وجو کن. شمارهٔ صفحه‌های این آموزش برای نسخهٔ ۴٫۱ همراه برنامه است."
+      },
+      {
+        "title": "عملکرد پایه را پیدا کن",
+        "text": "فصل ۸ را در صفحهٔ ۱۱۴ باز کن و PINSEL3 را پیدا کن. برای P1.18 بیت‌های [5:4] را روی 00 بگذار تا پایه در حالت GPIO باشد. روی برد OM11043 شبیه‌ساز، P1.18 به LED1 وصل است."
+      },
+      {
+        "title": "رجیسترهای GPIO را پیدا کن",
+        "text": "در فصل ۹، صفحهٔ ۱۳۰، FIODIR را برای خروجی کردن پایه و FIOSET و FIOCLR را برای یک و صفر کردن آن پیدا کن. نتیجه را در سخت‌افزار، بخش GPIO ببین."
+      },
+      {
+        "title": "تنظیم Timer0 را پیدا کن",
+        "text": "برای PCONP و PCLKSEL0 به فصل ۴، صفحهٔ ۳۱ برو. فصل ۲۱ از صفحهٔ ۵۰۱ تایمرها را توضیح می‌دهد. شمارش را بر اساس کلاک و prescaler به دست بیاور، MR0 و MCR را تنظیم کن و پرچم match را در وقفه پاک کن."
+      },
+      {
+        "title": "نتیجه را در شبیه‌ساز بررسی کن",
+        "text": "در محیط برنامه‌نویسی main.c را ویرایش و Run کن. اگر در Simulator هستی ابتدا Compile & load و بعد Run را بزن. برای دیدن LED1 به GPIO برو و برای دیدن شکل سیگنال، اسیلوسکوپ یا تحلیلگر منطقی را به P1.18 وصل کن."
+      }
+    ],
+    "faq": [
+      {
+        "title": "برای LPC1768 از کدام راهنما استفاده کنم؟",
+        "text": "UM10360 نسخهٔ ۴٫۱ را باز کن. این فایل خانوادهٔ LPC176x/5x را پوشش می‌دهد. پایه‌ها و کانکتورهای برد OM11043 در بخش سخت‌افزار شبیه‌ساز مشخص شده‌اند."
+      },
+      {
+        "title": "چرا LED1 ثابت مانده یا روشن نمی‌شود؟",
+        "text": "بررسی کن برنامه در حال اجرا باشد، بیت‌های [5:4] در PINSEL3 روی 00 باشند و بیت ۱۸ در FIODIR فعال باشد. LED1 روی برد به P1.18 وصل است. چراغ EXT LED1 روی بردبورد به سیم نیاز دارد. برای فاصلهٔ زمانی قابل پیش‌بینی از تایمر استفاده کن."
+      },
+      {
+        "title": "رجیستر تایمر یا GPIO را از کجا پیدا کنم؟",
+        "text": "برای تغذیه و کلاک PCONP یا PCLKSEL0 را در فصل ۴ پیدا کن. فصل ۸ برای انتخاب عملکرد پایه، فصل ۹ برای GPIO و فصل ۲۱ برای Timer0 تا Timer3 است. نام دقیق رجیستر را داخل PDF جست‌وجو کن."
+      },
+      {
+        "title": "چطور کد یک تمرین را ویرایش کنم؟",
+        "text": "تمرین را در Simulator انتخاب کن و فایل‌ها را در Firmware Source ویرایش کن. برای نگه داشتن تغییرات، ذخیرهٔ پیش‌نویس تمرین را بزن و بعد مدار تمرین را اجرا کن. لغو تمرین، مدار و برنامهٔ قبلی را برمی‌گرداند."
+      },
+      {
+        "title": "چطور یک سیگنال را مانیتور کنم؟",
+        "text": "در سخت‌افزار دکمهٔ اتصال ابزار آزمایشگاهی را بزن. اسیلوسکوپ، تحلیلگر یا مولتی‌متر را انتخاب کن و پایه را تعیین کن یا انتخاب خودکار را بگذار. برنامه سیم‌کشی می‌کند و مانیتور زنده را باز می‌کند."
+      },
+      {
+        "title": "اگر قطعهٔ مجازی جواب نداد چه چیزی را بررسی کنم؟",
+        "text": "اول تغذیه و انتخاب عملکرد پایه در firmware را بررسی کن و بعد سیم‌کشی را در سخت‌افزار ببین. برای بلوتوث و وای‌فای تمرین‌ها از سریال و UART3 استفاده کن. مانیتور I²C، SPI، CAN و اترنت در بخش گذرگاه‌هاست."
+      },
+      {
+        "title": "اگر بک‌اند بالا نیامد چه کار کنم؟",
+        "text": "دکمهٔ تلاش دوباره را بزن و گزارش‌ها را ببین. در نسخهٔ سورس از Launch-LPC1768.cmd اجرا کن تا مسیر بک‌اند و محیط پایتون پروژه پیدا شوند. در نسخهٔ نصب‌شده فایل‌های برنامه را کنار هم نگه دار."
+      }
+    ]
+  },
+  "en": {
+    "tutorial": [
+      {
+        "title": "What the manual covers",
+        "text": "UM10360 is NXP’s register reference for the LPC1768. Use the table of contents or search the PDF for a register name. The pages in this tutorial match the bundled Rev. 4.1."
+      },
+      {
+        "title": "Find the pin function",
+        "text": "Open chapter 8 on page 114 and search for PINSEL3. P1.18 uses bits [5:4]. Set them to 00 to select GPIO. The OM11043 simulator maps P1.18 to LED1."
+      },
+      {
+        "title": "Find the GPIO registers",
+        "text": "Open chapter 9 on page 130. Look up FIODIR to set the pin as an output, FIOSET to drive it high and FIOCLR to drive it low. Test the result in Hardware → GPIO."
+      },
+      {
+        "title": "Look up Timer0",
+        "text": "Open chapter 4 on page 31 for PCONP and PCLKSEL0. Then open chapter 21 on page 501 for Timer0. Use the peripheral clock and prescaler to calculate the count, set MR0 and MCR, and clear the match flag in the interrupt handler."
+      },
+      {
+        "title": "Run and check the result",
+        "text": "In IDE Workspace, edit main.c and choose Run. In Simulator, choose Compile & load, then Run. Check LED1 and the pin state in Hardware → GPIO. For a live trace, connect the scope or logic analyzer to P1.18."
+      }
+    ],
+    "faq": [
+      {
+        "title": "Which manual should I use for the LPC1768?",
+        "text": "Use UM10360 Rev. 4.1. It covers the LPC176x/5x microcontrollers. The Hardware page identifies the OM11043 board pins and connectors."
+      },
+      {
+        "title": "Why does LED1 stay on or off?",
+        "text": "Check that the program is running, PINSEL3 bits [5:4] are 00, and FIODIR bit 18 is set. The onboard LED1 is P1.18. The breadboard LED marked EXT LED1 needs a jumper. For a predictable blink interval, use a hardware timer."
+      },
+      {
+        "title": "How do I look up a timer or GPIO register?",
+        "text": "Start with PCONP or PCLKSEL0 in chapter 4 for clock and power. Use chapter 8 for pin multiplexing, chapter 9 for GPIO and chapter 21 for Timer0–Timer3. Search the PDF by the exact register name."
+      },
+      {
+        "title": "How do I edit an exercise?",
+        "text": "Select an exercise in Simulator. Edit the files in Firmware Source, choose Save exercise draft if you want to keep them, then choose Load exercise circuit and run. Cancel exercise restores the previous firmware and circuit."
+      },
+      {
+        "title": "How do I monitor a signal?",
+        "text": "In Hardware, choose Connect lab instrument, pick a scope, analyzer or meter, and select a pin or use automatic selection. The app wires the instrument and opens its live monitor."
+      },
+      {
+        "title": "Why is a virtual peripheral unresponsive?",
+        "text": "Check firmware power and pin selection first, then inspect wiring and the relevant Hardware tab. For the Bluetooth and Wi-Fi exercises, use Serial → UART3. I²C, SPI, CAN and Ethernet have monitors in Buses."
+      },
+      {
+        "title": "What should I check if the backend fails to start?",
+        "text": "Choose Retry and check Logs. If you are using the source checkout, run Launch-LPC1768.cmd so it can locate the backend and project Python environment. For an installed copy, keep the application files together."
+      }
+    ]
+  }
+}

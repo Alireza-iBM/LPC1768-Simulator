@@ -181,8 +181,9 @@ ONE_SECOND_TIMER = r'''void timer_init(void) {
   LPC_SC->PCONP |= 2;
   LPC_SC->PCLKSEL0 &= ~(3u << 2); /* Timer0 PCLK = CCLK / 4. */
   LPC_TIM0->TCR=2;
-  LPC_TIM0->PR=SystemCoreClock / 4u / 1000u - 1u;
-  LPC_TIM0->MR0=1000; LPC_TIM0->MCR=3;
+  LPC_TIM0->PR=0;
+  LPC_TIM0->MR0=SystemCoreClock / 4u - 1u; /* TC counts from 0 through MR0. */
+  LPC_TIM0->MCR=3;
   LPC_TIM0->IR=255; LPC_TIM0->TCR=1; /* One match each second. */
 }'''
 for timer_example in ('lab8_bcd_updown', 'lab8_hex_updown', 'lab8_bcd_down'):

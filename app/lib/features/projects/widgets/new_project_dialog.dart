@@ -1,3 +1,4 @@
+import 'package:flutter_application_embeddedsystems/app/language.dart';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
@@ -8,10 +9,7 @@ import '../../../core/services/project_file_service.dart';
 class NewProjectDialog extends StatefulWidget {
   final ProjectRepository repository;
 
-  const NewProjectDialog({
-    super.key,
-    required this.repository,
-  });
+  const NewProjectDialog({super.key, required this.repository});
 
   @override
   State<NewProjectDialog> createState() => _NewProjectDialogState();
@@ -35,7 +33,7 @@ class _NewProjectDialogState extends State<NewProjectDialog> {
 
   Future<void> _selectDirectory() async {
     final directory = await FilePicker.platform.getDirectoryPath(
-      dialogTitle: 'Select Project Location',
+      dialogTitle: tr(context, 'Select Project Location'),
     );
 
     if (directory != null && mounted) {
@@ -50,9 +48,7 @@ class _NewProjectDialogState extends State<NewProjectDialog> {
 
     if (_parentDirectory == null) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Please select a project location.'),
-        ),
+        const SnackBar(content: UiText('Please select a project location.')),
       );
       return;
     }
@@ -78,9 +74,7 @@ class _NewProjectDialogState extends State<NewProjectDialog> {
       if (!mounted) return;
 
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('Could not create project: $error'),
-        ),
+        SnackBar(content: UiText('Could not create project: $error')),
       );
     } finally {
       if (mounted) {
@@ -102,27 +96,24 @@ class _NewProjectDialogState extends State<NewProjectDialog> {
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const Text(
+                const UiText(
                   'Create New Project',
-                  style: TextStyle(
-                    fontSize: 22,
-                    fontWeight: FontWeight.bold,
-                  ),
+                  style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold),
                 ),
                 const SizedBox(height: 8),
-                const Text('Configure your embedded project.'),
+                const UiText('Configure your embedded project.'),
                 const SizedBox(height: 24),
 
                 TextFormField(
                   controller: _nameController,
-                  decoration: const InputDecoration(
-                    labelText: 'Project Name',
-                    hintText: 'My Embedded Project',
+                  decoration: InputDecoration(
+                    labelText: tr(context, 'Project Name'),
+                    hintText: tr(context, 'My Embedded Project'),
                     border: OutlineInputBorder(),
                   ),
                   validator: (value) {
                     if (value == null || value.trim().isEmpty) {
-                      return 'Enter a project name.';
+                      return tr(context, 'Enter a project name.');
                     }
                     return null;
                   },
@@ -132,14 +123,14 @@ class _NewProjectDialogState extends State<NewProjectDialog> {
 
                 DropdownButtonFormField<String>(
                   value: _microcontroller,
-                  decoration: const InputDecoration(
-                    labelText: 'Microcontroller',
+                  decoration: InputDecoration(
+                    labelText: tr(context, 'Microcontroller'),
                     border: OutlineInputBorder(),
                   ),
                   items: const [
                     DropdownMenuItem(
                       value: 'LPC1768',
-                      child: Text('NXP LPC1768'),
+                      child: UiText('NXP LPC1768'),
                     ),
                   ],
                   onChanged: (value) {
@@ -151,7 +142,7 @@ class _NewProjectDialogState extends State<NewProjectDialog> {
 
                 const SizedBox(height: 16),
 
-                const Text(
+                const UiText(
                   'Project Location',
                   style: TextStyle(fontWeight: FontWeight.w600),
                 ),
@@ -161,7 +152,8 @@ class _NewProjectDialogState extends State<NewProjectDialog> {
                   children: [
                     Expanded(
                       child: Text(
-                        _parentDirectory ?? 'No location selected',
+                        textDirection: TextDirection.ltr,
+                        _parentDirectory ?? tr(context, 'No location selected'),
                         maxLines: 2,
                         overflow: TextOverflow.ellipsis,
                       ),
@@ -170,7 +162,7 @@ class _NewProjectDialogState extends State<NewProjectDialog> {
                     OutlinedButton.icon(
                       onPressed: _isCreating ? null : _selectDirectory,
                       icon: const Icon(Icons.folder_open),
-                      label: const Text('Browse'),
+                      label: const UiText('Browse'),
                     ),
                   ],
                 ),
@@ -184,7 +176,7 @@ class _NewProjectDialogState extends State<NewProjectDialog> {
                       onPressed: _isCreating
                           ? null
                           : () => Navigator.of(context).pop(),
-                      child: const Text('Cancel'),
+                      child: const UiText('Cancel'),
                     ),
                     const SizedBox(width: 8),
                     FilledButton(
@@ -193,11 +185,9 @@ class _NewProjectDialogState extends State<NewProjectDialog> {
                           ? const SizedBox(
                               width: 18,
                               height: 18,
-                              child: CircularProgressIndicator(
-                                strokeWidth: 2,
-                              ),
+                              child: CircularProgressIndicator(strokeWidth: 2),
                             )
-                          : const Text('Create Project'),
+                          : const UiText('Create Project'),
                     ),
                   ],
                 ),

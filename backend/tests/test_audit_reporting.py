@@ -31,7 +31,9 @@ def test_case(controlled):
     (tmp_path / 'test_fidelity_evidence_status.py').write_text(program)
     evidence = tmp_path / 'evidence'
     result = subprocess.run([sys.executable, '-m', 'pytest', '-q', '-p', 'no:faulthandler',
-                             str(tmp_path / 'test_fidelity_evidence_status.py')],
+                             'test_fidelity_evidence_status.py'],
+                            # Keep collection out of unrelated Windows TEMP directories.
+                            cwd=tmp_path,
                             capture_output=True, text=True, timeout=30,
                             env={**os.environ, 'PYTHONPATH': str(ROOT),
                                  'LPC_AUDIT_EVIDENCE_DIR': str(evidence)})

@@ -1,26 +1,34 @@
+import '../../../app/output_lights.dart';
+
+import 'package:flutter_application_embeddedsystems/app/language.dart';
+
+import '../../../app/app_dependencies.dart';
+
 import 'dart:async';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart' show mapEquals;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:path/path.dart' as p;
 
 import '../../../core/models/project_model.dart';
 import '../models/editor_tab_model.dart';
+import '../project_sources.dart';
 import '../widgets/editor_tabs.dart';
 
 class IdeWorkspacePage extends StatefulWidget {
   final ProjectModel? project;
+  final VoidCallback? onOpenFolder;
 
-  const IdeWorkspacePage({super.key, this.project});
+  const IdeWorkspacePage({super.key, this.project, this.onOpenFolder});
 
   @override
   State<IdeWorkspacePage> createState() => _IdeWorkspacePageState();
 }
 
 class _IdeWorkspacePageState extends State<IdeWorkspacePage> {
-  static const double _minimumDesignWidth = 1100;
-  static const double _minimumDesignHeight = 700;
+  String _compactPanel = 'Editor';
 
   static const double _editorFontSize = 14;
   static const double _editorLineHeight = 1.6;
@@ -31,100 +39,6 @@ class _IdeWorkspacePageState extends State<IdeWorkspacePage> {
   final ScrollController _lineNumberScrollController = ScrollController();
 
   bool _isSyncingScroll = false;
-
-  final Map<String, String> _mockFiles = {
-    'src/main.c': '''// LPC1768 sample firmware
-#include "LPC17xx.h"
-
-int main(void) {
-    // Configure GPIO
-    LPC_GPIO1->FIODIR |= (1 << 18);
-
-    while (1) {
-        LPC_GPIO1->FIOSET = (1 << 18);
-        for (volatile int i = 0; i < 100000; i++);
-
-        LPC_GPIO1->FIOCLR = (1 << 18);
-        for (volatile int i = 0; i < 100000; i++);
-    }
-}''',
-    'src/startup.s': '''; LPC1768 Startup Assembly
-; Cortex-M3 startup file
-
-    AREA RESET, DATA, READONLY
-    EXPORT __Vectors
-
-__Vectors
-    DCD 0x10008000
-    DCD Reset_Handler
-
-    AREA |.text|, CODE, READONLY
-
-Reset_Handler
-    BL main
-    B .
-
-    END''',
-    'include/LPC17xx.h': '''// LPC1768 Header File
-#ifndef LPC17XX_H
-#define LPC17XX_H
-
-typedef struct {
-    volatile unsigned int FIODIR;
-    volatile unsigned int RESERVED0[3];
-    volatile unsigned int FIOMASK;
-    volatile unsigned int FIOPIN;
-    volatile unsigned int FIOSET;
-    volatile unsigned int FIOCLR;
-} GPIO_TypeDef;
-
-#define LPC_GPIO1 ((GPIO_TypeDef *)0x2009C020)
-
-#endif''',
-    'linker.ld': '''/* LPC1768 Linker Script */
-
-MEMORY
-{
-    FLASH (rx)  : ORIGIN = 0x00000000, LENGTH = 512K
-    RAM   (rwx) : ORIGIN = 0x10000000, LENGTH = 32K
-}
-
-SECTIONS
-{
-    .text :
-    {
-        *(.text*)
-        *(.rodata*)
-    } > FLASH
-
-    .data :
-    {
-        *(.data*)
-    } > RAM
-
-    .bss :
-    {
-        *(.bss*)
-    } > RAM
-}''',
-    'README.md': '''# LPC1768 Project
-
-Sample embedded systems project.
-
-## Target
-LPC1768 - ARM Cortex-M3
-
-## Source files
-- main.c
-- startup.s
-- linker.ld
-
-## Description
-This project demonstrates basic GPIO control
-using the LPC1768 microcontroller.''',
-  };
-
-  final Set<String> _mockDirectories = {'src', 'include'};
 
   List<_ExplorerNode> _rootNodes = [];
   final Set<String> _expandedFolders = {};
@@ -140,7 +54,7 @@ using the LPC1768 microcontroller.''',
   bool _isSaving = false;
 
   String? _fileError;
-  String _consoleMessage = '[Mock] IDE workspace initialized.';
+  String _consoleMessage = '';
 
   bool get _hasRealProject =>
       widget.project != null && widget.project!.path.trim().isNotEmpty;
@@ -231,77 +145,7 @@ using the LPC1768 microcontroller.''',
   Future<void> _initializeWorkspace() async {
     if (_hasRealProject) {
       await _loadProjectFiles();
-    } else {
-      _initializeMockWorkspace();
     }
-  }
-
-  void _initializeMockWorkspace() {
-    _rebuildMockExplorer();
-    _expandedFolders.add('src');
-    _openMockFile('src/main.c');
-  }
-
-  void _rebuildMockExplorer() {
-    final allPaths = <String>{..._mockDirectories, ..._mockFiles.keys};
-    final root = <_ExplorerNode>[];
-
-    for (final path in allPaths) {
-      final normalized = p.normalize(path);
-      final parent = p.dirname(normalized);
-
-      if (parent == '.') {
-        root.add(
-          _ExplorerNode(
-            name: p.basename(normalized),
-            relativePath: normalized,
-            isDirectory: _mockDirectories.contains(normalized),
-            children: _mockDirectories.contains(normalized)
-                ? _buildMockChildren(normalized)
-                : [],
-          ),
-        );
-      }
-    }
-
-    root.sort(_sortExplorerNodes);
-    _rootNodes = root;
-  }
-
-  List<_ExplorerNode> _buildMockChildren(String parentPath) {
-    final nodes = <_ExplorerNode>[];
-
-    for (final directory in _mockDirectories) {
-      if (p.dirname(directory) == parentPath) {
-        nodes.add(
-          _ExplorerNode(
-            name: p.basename(directory),
-            relativePath: directory,
-            isDirectory: true,
-            children: _buildMockChildren(directory),
-          ),
-        );
-      }
-    }
-
-    for (final filePath in _mockFiles.keys) {
-      if (p.dirname(filePath) == parentPath) {
-        nodes.add(
-          _ExplorerNode(name: p.basename(filePath), relativePath: filePath),
-        );
-      }
-    }
-
-    nodes.sort(_sortExplorerNodes);
-    return nodes;
-  }
-
-  int _sortExplorerNodes(_ExplorerNode a, _ExplorerNode b) {
-    if (a.isDirectory != b.isDirectory) {
-      return a.isDirectory ? -1 : 1;
-    }
-
-    return a.name.toLowerCase().compareTo(b.name.toLowerCase());
   }
 
   Future<void> _loadProjectFiles() async {
@@ -354,7 +198,7 @@ using the LPC1768 microcontroller.''',
       if (_activeTabId != null) {
         _activateTab(_activeTabId!, updateController: true);
       } else {
-        final firstFile = _findFirstFile(nodes);
+        final firstFile = _findMain(nodes) ?? _findFirstFile(nodes);
 
         if (firstFile != null) {
           await _openRealFile(firstFile);
@@ -432,6 +276,18 @@ using the LPC1768 microcontroller.''',
     }
 
     return result;
+  }
+
+  String? _findMain(List<_ExplorerNode> nodes) {
+    for (final node in nodes) {
+      if (!node.isDirectory && node.name.toLowerCase() == 'main.c')
+        return node.relativePath;
+      if (node.isDirectory) {
+        final found = _findMain(node.children);
+        if (found != null) return found;
+      }
+    }
+    return null;
   }
 
   String? _findFirstFile(List<_ExplorerNode> nodes) {
@@ -547,6 +403,7 @@ using the LPC1768 microcontroller.''',
 
     if (existingTab != null) {
       _activateTab(existingTab.id);
+      setState(() => _compactPanel = 'Editor');
       return;
     }
 
@@ -607,25 +464,12 @@ using the LPC1768 microcontroller.''',
     _autoSaveTimers.remove(tabId);
   }
 
-  Future<void> _openMockFile(String relativePath) async {
-    final existingTab = _findTab(relativePath);
-
-    if (existingTab != null) {
-      _activateTab(existingTab.id);
-      return;
-    }
-
-    final content = _mockFiles[relativePath];
-    if (content == null) return;
-
-    _addTab(relativePath: relativePath, content: content);
-  }
-
   Future<void> _openRealFile(String relativePath) async {
     final existingTab = _findTab(relativePath);
 
     if (existingTab != null) {
       _activateTab(existingTab.id);
+      setState(() => _compactPanel = 'Editor');
       return;
     }
 
@@ -649,6 +493,7 @@ using the LPC1768 microcontroller.''',
 
       setState(() {
         _consoleMessage = '[File System] Opened $relativePath';
+        _compactPanel = 'Editor';
       });
     } catch (error) {
       _showMessage('Could not open file: $error');
@@ -765,25 +610,17 @@ using the LPC1768 microcontroller.''',
         }
 
         await file.writeAsString(tab.content, flush: true);
-      } else {
-        _mockFiles[tab.relativePath] = tab.content;
       }
 
       if (!mounted) return false;
 
       setState(() {
         tab.markAsSaved();
-        _consoleMessage = _hasRealProject
-            ? '[File System] Saved ${tab.relativePath}'
-            : '[Mock] Changes saved in memory.';
+        if (showMessage) _consoleMessage = 'Saved ${tab.relativePath}';
       });
 
       if (showMessage) {
-        _showMessage(
-          _hasRealProject
-              ? 'File saved successfully.'
-              : 'Mock changes saved in memory.',
-        );
+        _showMessage('File saved');
       }
 
       return true;
@@ -841,15 +678,6 @@ using the LPC1768 microcontroller.''',
         }
 
         await file.create();
-      } else {
-        if (_mockFiles.containsKey(relativePath) ||
-            _mockDirectories.contains(relativePath)) {
-          _showMessage('An item with this name already exists.');
-          return;
-        }
-
-        _mockFiles[relativePath] = '';
-        _rebuildMockExplorer();
       }
 
       if (!mounted) return;
@@ -872,8 +700,6 @@ using the LPC1768 microcontroller.''',
       if (_isSupportedTextFile(relativePath)) {
         if (_hasRealProject) {
           await _openRealFile(relativePath);
-        } else {
-          await _openMockFile(relativePath);
         }
       }
 
@@ -919,15 +745,6 @@ using the LPC1768 microcontroller.''',
         }
 
         await directory.create();
-      } else {
-        if (_mockDirectories.contains(relativePath) ||
-            _mockFiles.containsKey(relativePath)) {
-          _showMessage('An item with this name already exists.');
-          return;
-        }
-
-        _mockDirectories.add(relativePath);
-        _rebuildMockExplorer();
       }
 
       if (!mounted) return;
@@ -1041,7 +858,7 @@ using the LPC1768 microcontroller.''',
             children: [
               Icon(Icons.note_add_outlined, size: 18),
               SizedBox(width: 10),
-              Text('New File'),
+              UiText('New File'),
             ],
           ),
         ),
@@ -1051,7 +868,7 @@ using the LPC1768 microcontroller.''',
             children: [
               Icon(Icons.create_new_folder_outlined, size: 18),
               SizedBox(width: 10),
-              Text('New Folder'),
+              UiText('New Folder'),
             ],
           ),
         ),
@@ -1067,7 +884,7 @@ using the LPC1768 microcontroller.''',
                   color: Theme.of(context).colorScheme.error,
                 ),
                 const SizedBox(width: 10),
-                Text(
+                UiText(
                   'Delete "$name"',
                   style: TextStyle(color: Theme.of(context).colorScheme.error),
                 ),
@@ -1152,21 +969,6 @@ using the LPC1768 microcontroller.''',
             await file.delete();
           }
         }
-      } else {
-        if (node.isDirectory) {
-          _mockDirectories.removeWhere(
-            (path) => path == selectedPath || path.startsWith('$selectedPath/'),
-          );
-
-          _mockFiles.removeWhere(
-            (path, value) =>
-                path == selectedPath || path.startsWith('$selectedPath/'),
-          );
-        } else {
-          _mockFiles.remove(selectedPath);
-        }
-
-        _rebuildMockExplorer();
       }
 
       for (final tab in relatedTabs) {
@@ -1228,8 +1030,8 @@ using the LPC1768 microcontroller.''',
       context: context,
       builder: (dialogContext) {
         return AlertDialog(
-          title: const Text('Confirm Delete'),
-          content: Text(
+          title: const UiText('Confirm Delete'),
+          content: UiText(
             isDirectory
                 ? 'Are you sure you want to delete the folder "$name" and all its contents?'
                 : 'Are you sure you want to delete "$name"?',
@@ -1237,7 +1039,7 @@ using the LPC1768 microcontroller.''',
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(dialogContext, false),
-              child: const Text('Cancel'),
+              child: const UiText('Cancel'),
             ),
             FilledButton(
               style: FilledButton.styleFrom(
@@ -1245,7 +1047,7 @@ using the LPC1768 microcontroller.''',
                 foregroundColor: Theme.of(context).colorScheme.onError,
               ),
               onPressed: () => Navigator.pop(dialogContext, true),
-              child: const Text('Delete'),
+              child: const UiText('Delete'),
             ),
           ],
         );
@@ -1258,22 +1060,22 @@ using the LPC1768 microcontroller.''',
       context: context,
       builder: (dialogContext) {
         return AlertDialog(
-          title: const Text('Unsaved Changes'),
-          content: const Text(
+          title: const UiText('Unsaved Changes'),
+          content: const UiText(
             'This file has unsaved changes. Do you want to save them?',
           ),
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(dialogContext, null),
-              child: const Text('Cancel'),
+              child: const UiText('Cancel'),
             ),
             TextButton(
               onPressed: () => Navigator.pop(dialogContext, false),
-              child: const Text('Discard'),
+              child: const UiText('Discard'),
             ),
             FilledButton(
               onPressed: () => Navigator.pop(dialogContext, true),
-              child: const Text('Save'),
+              child: const UiText('Save'),
             ),
           ],
         );
@@ -1284,10 +1086,6 @@ using the LPC1768 microcontroller.''',
   Future<void> _refreshExplorer() async {
     if (_hasRealProject) {
       await _loadProjectFiles();
-    } else {
-      setState(() {
-        _rebuildMockExplorer();
-      });
     }
   }
 
@@ -1309,74 +1107,184 @@ using the LPC1768 microcontroller.''',
     ScaffoldMessenger.of(context)
       ..hideCurrentSnackBar()
       ..showSnackBar(
-        SnackBar(content: Text(message), duration: const Duration(seconds: 2)),
+        SnackBar(
+          content: UiText(message),
+          duration: const Duration(seconds: 2),
+        ),
       );
+  }
+
+  double _left = 265, _right = 245, _bottom = 155;
+
+  Widget _grip(bool vertical, ValueChanged<double> move) {
+    final sign = Directionality.of(context) == TextDirection.rtl ? -1.0 : 1.0;
+    return MouseRegion(
+      key: vertical ? null : const ValueKey('console-resizer'),
+      cursor: vertical
+          ? SystemMouseCursors.resizeColumn
+          : SystemMouseCursors.resizeRow,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onHorizontalDragUpdate: vertical
+            ? (d) => move(d.delta.dx * sign)
+            : null,
+        onVerticalDragUpdate: vertical ? null : (d) => move(d.delta.dy),
+        child: SizedBox(
+          width: vertical ? 14 : null,
+          height: vertical ? null : 14,
+          child: Center(
+            child: Container(
+              width: vertical ? 4 : 54,
+              height: vertical ? 54 : 4,
+              decoration: BoxDecoration(
+                color: Theme.of(context).colorScheme.outline,
+                borderRadius: BorderRadius.circular(4),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _workspace(BuildContext context, BoxConstraints bounds) {
+    final left = _left.clamp(235.0, bounds.maxWidth * .32);
+    final right = _right.clamp(190.0, bounds.maxWidth * .29);
+    final bottom = _bottom.clamp(0.0, bounds.maxHeight * .55);
+    return Column(
+      children: [
+        Expanded(
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              SizedBox(width: left, child: _buildExplorer(context)),
+              _grip(true, (d) => setState(() => _left = left + d)),
+              Expanded(child: _buildEditor(context)),
+              if (_inspecting) ...[
+                _grip(true, (d) => setState(() => _right = right - d)),
+                SizedBox(width: right, child: _buildInspector(context)),
+              ],
+            ],
+          ),
+        ),
+        _grip(false, (d) => setState(() => _bottom = bottom - d)),
+        SizedBox(height: bottom, child: _buildConsole(context)),
+      ],
+    );
+  }
+
+  Widget _compactWorkspace(BuildContext context) {
+    return Column(
+      children: [
+        Wrap(
+          spacing: 6,
+          children: [
+            for (final panel in ['Files', 'Editor', 'Inspector', 'Console'])
+              ChoiceChip(
+                label: UiText(panel),
+                selected: _compactPanel == panel,
+                onSelected: (_) => setState(() => _compactPanel = panel),
+              ),
+          ],
+        ),
+        Expanded(
+          child: switch (_compactPanel) {
+            'Files' => _buildExplorer(context),
+            'Inspector' => _buildInspector(context),
+            'Console' => _buildConsole(context),
+            _ => _buildEditor(context),
+          },
+        ),
+      ],
+    );
   }
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
       body: SafeArea(
-        child: LayoutBuilder(
-          builder: (context, constraints) {
-            final widthScale = constraints.maxWidth / _minimumDesignWidth;
-            final heightScale = constraints.maxHeight / _minimumDesignHeight;
-
-            final scale = [
-              1.0,
-              widthScale,
-              heightScale,
-            ].reduce((a, b) => a < b ? a : b).clamp(0.01, 1.0);
-
-            final layoutWidth = constraints.maxWidth / scale;
-            final layoutHeight = constraints.maxHeight / scale;
-
-            return ClipRect(
-              child: FittedBox(
-                fit: BoxFit.contain,
-                alignment: Alignment.center,
-                child: SizedBox(
-                  width: layoutWidth,
-                  height: layoutHeight,
-                  child: Padding(
-                    padding: const EdgeInsets.all(16),
-                    child: Column(
-                      children: [
-                        _buildToolbar(context),
-                        const SizedBox(height: 12),
-                        Expanded(
-                          child: Row(
-                            crossAxisAlignment: CrossAxisAlignment.stretch,
-                            children: [
-                              SizedBox(
-                                width: 220,
-                                child: _buildExplorer(context),
-                              ),
-                              const SizedBox(width: 12),
-                              Expanded(flex: 5, child: _buildEditor(context)),
-                              const SizedBox(width: 12),
-                              SizedBox(
-                                width: 270,
-                                child: _buildInspector(context),
-                              ),
-                            ],
-                          ),
-                        ),
-                        const SizedBox(height: 12),
-                        SizedBox(height: 140, child: _buildConsole(context)),
-                      ],
-                    ),
+        child: Padding(
+          padding: const EdgeInsets.all(10),
+          child: LayoutBuilder(
+            builder: (context, bounds) {
+              final compact = bounds.maxWidth < 880 || bounds.maxHeight < 525;
+              return Column(
+                children: [
+                  _buildToolbar(context, compact: compact),
+                  const SizedBox(height: 6),
+                  Expanded(
+                    child: compact
+                        ? _compactWorkspace(context)
+                        : LayoutBuilder(builder: _workspace),
                   ),
-                ),
-              ),
-            );
-          },
+                ],
+              );
+            },
+          ),
         ),
       ),
     );
   }
 
-  Widget _buildToolbar(BuildContext context) {
+  bool _building = false;
+  Map<String, String>? _builtSources;
+  String? _builtFirmwareId;
+
+  Future<void> _execute(String cmd) async {
+    if (_building) return;
+    final backend = AppDependenciesScope.of(context).backend;
+    try {
+      late final Map<String, dynamic> result;
+      if (cmd == 'build' ||
+          (cmd == 'run' &&
+              _hasRealProject &&
+              backend.board.status != 'running')) {
+        if (!_hasRealProject) throw StateError('Open a project first.');
+        setState(() {
+          _building = true;
+          _consoleMessage = 'Building project...';
+        });
+        final files = await projectSources(Directory(widget.project!.path), {
+          for (final tab in _tabs) tab.relativePath: tab.content,
+        });
+        if (!mounted) return;
+        final current =
+            _builtFirmwareId != null &&
+            _builtFirmwareId == backend.board.firmwareId &&
+            mapEquals(_builtSources, files);
+        Map<String, dynamic>? compiled;
+        if (cmd == 'build' || !current) {
+          compiled = await backend.compileProject(files);
+          _builtSources = files;
+          _builtFirmwareId =
+              (compiled['state'] as Map?)?['firmwareId'] as String?;
+        }
+        result = cmd == 'run' ? await backend.control('run') : compiled!;
+      } else {
+        result = await backend.control(cmd);
+      }
+      if (mounted) {
+        setState(
+          () => _consoleMessage =
+              (result['diagnostics'] ??
+                      result['status'] ??
+                      backend.board.status)
+                  .toString(),
+        );
+      }
+    } catch (e) {
+      if (mounted)
+        setState(() {
+          _consoleMessage = e.toString();
+          _compactPanel = 'Console';
+        });
+    } finally {
+      _building = false;
+    }
+  }
+
+  bool _inspecting = true;
+  Widget _buildToolbar(BuildContext context, {required bool compact}) {
     final theme = Theme.of(context);
 
     return Card(
@@ -1387,76 +1295,58 @@ using the LPC1768 microcontroller.''',
           runSpacing: 8,
           crossAxisAlignment: WrapCrossAlignment.center,
           children: [
-            Icon(Icons.memory_rounded, color: theme.colorScheme.primary),
-            Text(
-              'LPC1768 IDE',
-              style: theme.textTheme.titleMedium?.copyWith(
-                fontWeight: FontWeight.bold,
+            if (!compact)
+              Icon(Icons.memory_rounded, color: theme.colorScheme.primary),
+            if (!compact)
+              UiText(
+                'LPC1768 IDE',
+                style: theme.textTheme.titleMedium?.copyWith(
+                  fontWeight: FontWeight.bold,
+                ),
               ),
-            ),
-            const SizedBox(width: 8),
+            if (!compact)
+              IconButton(
+                tooltip: tr(context, 'Toggle inspector'),
+                icon: const Icon(Icons.view_sidebar_outlined),
+                onPressed: () => setState(() => _inspecting = !_inspecting),
+              ),
             _ToolbarButton(
               label: 'Build',
               icon: Icons.build_rounded,
               primary: true,
-              onPressed: () {
-                setState(() {
-                  _consoleMessage =
-                      '[Mock] Build service is not connected yet.';
-                });
-              },
+              onPressed: () => _execute('build'),
             ),
             _ToolbarButton(
               label: 'Run',
               icon: Icons.play_arrow_rounded,
-              onPressed: () {
-                setState(() {
-                  _consoleMessage =
-                      '[Mock] Simulation service is not connected yet.';
-                });
-              },
+              onPressed: () => _execute('run'),
             ),
             _ToolbarButton(
               label: 'Pause',
               icon: Icons.pause_rounded,
-              onPressed: () {
-                setState(() {
-                  _consoleMessage = '[Mock] Pause command is waiting for simulator integration.';
-                });
-              },
+              onPressed: () => _execute('pause'),
             ),
             _ToolbarButton(
               label: 'Reset',
               icon: Icons.restart_alt_rounded,
-              onPressed: () {
-                setState(() {
-                  _consoleMessage = '[Mock] Reset command is waiting for simulator integration.';
-                });
-              },
+              onPressed: () => _execute('reset'),
             ),
-            _ToolbarButton(
-              label: 'Open',
-              icon: Icons.folder_open_rounded,
-              onPressed: _refreshExplorer,
-            ),
+            if (widget.onOpenFolder != null)
+              _ToolbarButton(
+                label: 'Open Existing Project',
+                icon: Icons.folder_open_rounded,
+                onPressed: () async {
+                  if (_building || _isSaving) return;
+                  for (final tab in _tabs.toList()) {
+                    if (tab.isDirty && !await _saveTab(tab)) return;
+                  }
+                  if (mounted) widget.onOpenFolder!();
+                },
+              ),
             _ToolbarButton(
               label: _isSaving ? 'Saving...' : 'Save',
               icon: Icons.save_outlined,
               onPressed: _isSaving ? null : _saveCurrentFile,
-            ),
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-              decoration: BoxDecoration(
-                color: theme.colorScheme.surfaceContainerHighest,
-                borderRadius: BorderRadius.circular(20),
-              ),
-              child: Text(
-                _hasRealProject ? 'LOCAL PROJECT' : 'MOCK PREVIEW',
-                style: theme.textTheme.labelSmall?.copyWith(
-                  color: theme.colorScheme.primary,
-                  fontWeight: FontWeight.bold,
-                ),
-              ),
             ),
           ],
         ),
@@ -1474,19 +1364,19 @@ using the LPC1768 microcontroller.''',
         mainAxisSize: MainAxisSize.min,
         children: [
           IconButton(
-            tooltip: 'New File',
+            tooltip: tr(context, 'New File'),
             visualDensity: VisualDensity.compact,
             onPressed: _createNewFile,
             icon: const Icon(Icons.note_add_outlined, size: 18),
           ),
           IconButton(
-            tooltip: 'New Folder',
+            tooltip: tr(context, 'New Folder'),
             visualDensity: VisualDensity.compact,
             onPressed: _createNewFolder,
             icon: const Icon(Icons.create_new_folder_outlined, size: 18),
           ),
           IconButton(
-            tooltip: 'Delete Selected',
+            tooltip: tr(context, 'Delete Selected'),
             visualDensity: VisualDensity.compact,
             onPressed:
                 _selectedExplorerPath == null || _selectedExplorerPath!.isEmpty
@@ -1495,7 +1385,7 @@ using the LPC1768 microcontroller.''',
             icon: const Icon(Icons.delete_outline, size: 18),
           ),
           IconButton(
-            tooltip: 'Refresh',
+            tooltip: tr(context, 'Refresh'),
             visualDensity: VisualDensity.compact,
             onPressed: _isLoading ? null : _refreshExplorer,
             icon: const Icon(Icons.refresh, size: 18),
@@ -1535,14 +1425,14 @@ using the LPC1768 microcontroller.''',
                 ),
               )
             else if (_fileError != null)
-              Text(
+              UiText(
                 _fileError!,
                 style: theme.textTheme.bodySmall?.copyWith(
                   color: theme.colorScheme.error,
                 ),
               )
             else if (_rootNodes.isEmpty)
-              Text(
+              UiText(
                 'This project does not contain any files.',
                 style: theme.textTheme.bodySmall?.copyWith(
                   color: theme.colorScheme.onSurfaceVariant,
@@ -1551,12 +1441,12 @@ using the LPC1768 microcontroller.''',
             else
               ..._rootNodes.map(_buildExplorerNode),
             const Divider(height: 24),
-            Text('PROJECT FILES', style: theme.textTheme.labelSmall),
+            UiText('PROJECT FILES', style: theme.textTheme.labelSmall),
             const SizedBox(height: 8),
-            Text(
+            UiText(
               _hasRealProject
                   ? 'Select a file to open it. Changes are saved automatically.'
-                  : 'Mock preview mode. Files and folders are stored in memory.',
+                  : 'Open a project.',
               style: theme.textTheme.bodySmall?.copyWith(
                 color: theme.colorScheme.onSurfaceVariant,
               ),
@@ -1615,8 +1505,6 @@ using the LPC1768 microcontroller.''',
 
         if (_hasRealProject) {
           _openRealFile(node.relativePath);
-        } else {
-          _openMockFile(node.relativePath);
         }
       },
       onSecondaryTapDown: (details) {
@@ -1688,7 +1576,7 @@ using the LPC1768 microcontroller.''',
                         ),
                       ),
                     Expanded(
-                      child: Text(
+                      child: UiText(
                         _selectedFile.isEmpty
                             ? 'No file selected'
                             : _selectedFile,
@@ -1699,7 +1587,7 @@ using the LPC1768 microcontroller.''',
                       ),
                     ),
                     if (_isSaving)
-                      Text(
+                      UiText(
                         'Saving...',
                         style: theme.textTheme.labelSmall?.copyWith(
                           color: theme.colorScheme.onSurfaceVariant,
@@ -1719,6 +1607,7 @@ using the LPC1768 microcontroller.''',
                     child: ClipRRect(
                       borderRadius: BorderRadius.circular(10),
                       child: Row(
+                        textDirection: TextDirection.ltr,
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
                           ValueListenableBuilder<TextEditingValue>(
@@ -1772,6 +1661,7 @@ using the LPC1768 microcontroller.''',
                                       child: Transform.translate(
                                         offset: const Offset(0, -2),
                                         child: Text.rich(
+                                          textDirection: TextDirection.ltr,
                                           TextSpan(
                                             children: List.generate(lineCount, (
                                               index,
@@ -1855,6 +1745,7 @@ using the LPC1768 microcontroller.''',
                                     controller: _editorScrollController,
                                     thumbVisibility: true,
                                     child: TextField(
+                                      textDirection: TextDirection.ltr,
                                       controller: _editorController,
                                       scrollController: _editorScrollController,
                                       onChanged: _onEditorChanged,
@@ -1882,8 +1773,11 @@ using the LPC1768 microcontroller.''',
                                                 : const Color(0xFF24292F),
                                           ),
                                       cursorColor: theme.colorScheme.primary,
-                                      decoration: const InputDecoration(
-                                        hintText: 'Start writing your code...',
+                                      decoration: InputDecoration(
+                                        hintText: tr(
+                                          context,
+                                          'Start writing your code...',
+                                        ),
                                         border: InputBorder.none,
                                         enabledBorder: InputBorder.none,
                                         focusedBorder: InputBorder.none,
@@ -1913,30 +1807,36 @@ using the LPC1768 microcontroller.''',
   }
 
   Widget _buildInspector(BuildContext context) {
-    return _Panel(
-      title: 'Inspector',
-      icon: Icons.memory_outlined,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text('CPU Registers', style: Theme.of(context).textTheme.titleSmall),
-          const SizedBox(height: 12),
-          const _RegisterRow(name: 'R0', value: '0x00000000'),
-          const _RegisterRow(name: 'R1', value: '0x00000001'),
-          const _RegisterRow(name: 'R2', value: '0x00000010'),
-          const _RegisterRow(name: 'R3', value: '0x00000000'),
-          const _RegisterRow(name: 'SP', value: '0x10008000'),
-          const _RegisterRow(name: 'LR', value: '0x000010A8'),
-          const _RegisterRow(name: 'PC', value: '0x000012A4'),
-          const Divider(height: 24),
-          Text('Simulation', style: Theme.of(context).textTheme.titleSmall),
-          const SizedBox(height: 10),
-          const _StatusItem(label: 'State', value: 'Mock / Not connected'),
-          _StatusItem(
-            label: 'Target',
-            value: widget.project?.microcontroller ?? 'LPC1768',
-          ),
-        ],
+    final backend = AppDependenciesScope.of(context).backend;
+    return ListenableBuilder(
+      listenable: backend,
+      builder: (context, _) => _Panel(
+        title: 'Inspector',
+        icon: Icons.memory_outlined,
+        child: ListView(
+          children: [
+            OutputLights(backend.board),
+            const Divider(),
+            UiText(
+              'CPU Registers',
+              style: Theme.of(context).textTheme.titleSmall,
+            ),
+            const SizedBox(height: 12),
+            _RegisterRow(
+              name: 'PC',
+              value: backend.board.programCounter ?? 'Unavailable',
+            ),
+
+            const Divider(height: 24),
+            UiText('Simulation', style: Theme.of(context).textTheme.titleSmall),
+            const SizedBox(height: 10),
+            _StatusItem(label: 'State', value: backend.board.status),
+            _StatusItem(
+              label: 'Target',
+              value: widget.project?.microcontroller ?? 'LPC1768',
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -1947,30 +1847,12 @@ using the LPC1768 microcontroller.''',
     return _Panel(
       title: 'Console',
       icon: Icons.terminal,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            _consoleMessage,
-            style: theme.textTheme.bodySmall?.copyWith(fontFamily: 'monospace'),
-          ),
-          const SizedBox(height: 6),
-          Text(
-            '[Mock] Backend connection is not configured.',
-            style: theme.textTheme.bodySmall?.copyWith(
-              fontFamily: 'monospace',
-              color: theme.colorScheme.onSurfaceVariant,
-            ),
-          ),
-          const SizedBox(height: 6),
-          Text(
-            '[Mock] Build and simulation services will be integrated later.',
-            style: theme.textTheme.bodySmall?.copyWith(
-              fontFamily: 'monospace',
-              color: theme.colorScheme.primary,
-            ),
-          ),
-        ],
+      child: SingleChildScrollView(
+        child: SelectableText(
+          textDirection: TextDirection.ltr,
+          tr(context, _consoleMessage),
+          style: theme.textTheme.bodySmall?.copyWith(fontFamily: 'monospace'),
+        ),
       ),
     );
   }
@@ -2176,7 +2058,7 @@ class _Panel extends StatelessWidget {
                 Icon(icon, size: 20, color: theme.colorScheme.primary),
                 const SizedBox(width: 10),
                 Expanded(
-                  child: Text(
+                  child: UiText(
                     title,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
@@ -2218,7 +2100,7 @@ class _ToolbarButton extends StatelessWidget {
     return FilledButton.tonalIcon(
       onPressed: onPressed,
       icon: Icon(icon, size: 17),
-      label: Text(label),
+      label: UiText(label),
       style: FilledButton.styleFrom(
         backgroundColor: primary ? Theme.of(context).colorScheme.primary : null,
         foregroundColor: primary
@@ -2287,6 +2169,7 @@ class _ExplorerFolder extends StatelessWidget {
                   Expanded(
                     child: Text(
                       name,
+                      textDirection: TextDirection.ltr,
                       style: theme.textTheme.bodySmall?.copyWith(
                         fontWeight: selected
                             ? FontWeight.w600
@@ -2358,6 +2241,7 @@ class _ExplorerItem extends StatelessWidget {
                   Expanded(
                     child: Text(
                       name,
+                      textDirection: TextDirection.ltr,
                       overflow: TextOverflow.ellipsis,
                       style: theme.textTheme.bodySmall?.copyWith(
                         fontWeight: bold || selected
@@ -2395,6 +2279,7 @@ class _RegisterRow extends StatelessWidget {
             width: 34,
             child: Text(
               name,
+              textDirection: TextDirection.ltr,
               style: theme.textTheme.bodySmall?.copyWith(
                 color: theme.colorScheme.primary,
                 fontWeight: FontWeight.w600,
@@ -2402,7 +2287,7 @@ class _RegisterRow extends StatelessWidget {
             ),
           ),
           Expanded(
-            child: Text(
+            child: UiText(
               value,
               textAlign: TextAlign.right,
               style: theme.textTheme.bodySmall?.copyWith(
@@ -2431,14 +2316,14 @@ class _StatusItem extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(
+          UiText(
             label,
             style: theme.textTheme.bodySmall?.copyWith(
               color: theme.colorScheme.onSurfaceVariant,
             ),
           ),
           const SizedBox(height: 3),
-          Text(
+          UiText(
             value,
             style: theme.textTheme.bodySmall?.copyWith(
               fontWeight: FontWeight.w600,
@@ -2491,13 +2376,14 @@ class _NameInputDialogState extends State<_NameInputDialog> {
   @override
   Widget build(BuildContext context) {
     return AlertDialog(
-      title: Text(widget.title),
+      title: UiText(widget.title),
       content: TextField(
+        textDirection: TextDirection.ltr,
         controller: _controller,
         autofocus: true,
         textInputAction: TextInputAction.done,
         decoration: InputDecoration(
-          hintText: widget.hint,
+          hintText: tr(context, widget.hint),
           border: const OutlineInputBorder(),
         ),
         onSubmitted: (_) => _submit(),
@@ -2505,9 +2391,9 @@ class _NameInputDialogState extends State<_NameInputDialog> {
       actions: [
         TextButton(
           onPressed: () => Navigator.of(context).pop(),
-          child: const Text('Cancel'),
+          child: const UiText('Cancel'),
         ),
-        FilledButton(onPressed: _submit, child: Text(widget.confirmText)),
+        FilledButton(onPressed: _submit, child: UiText(widget.confirmText)),
       ],
     );
   }

@@ -46,7 +46,10 @@ def test_gpio_open_drain_high_releases_pin_low_drives_pin(port, pin):
 
 def test_board_manual_three_megahertz_clock_profile_matches_cmsis():
     source = '''#include <LPC17xx.h>
-    int main(void) {LPC_SC->PLL0CON=0;LPC_SC->CLKSRCSEL=1;LPC_SC->CCLKCFG=3;
+    int main(void) {LPC_SC->PLL0CON=1;
+      LPC_SC->PLL0FEED=0xAA; LPC_SC->PLL0FEED=0x55;
+      LPC_SC->PLL0CON=0;
+      LPC_SC->PLL0FEED=0xAA; LPC_SC->PLL0FEED=0x55;LPC_SC->CLKSRCSEL=1;LPC_SC->CCLKCFG=3;
       LPC_SC->PCLKSEL0=0x55555555;LPC_SC->PCLKSEL1=0x55555555;
       SystemCoreClockUpdate();*(volatile unsigned*)0x10007000=SystemCoreClock;
       while(1) {}}

@@ -1,17 +1,27 @@
 """One bounded firmware worker; all mutations serialize with CPU execution."""
 from __future__ import annotations
+from io import BytesIO
+from elftools.elf.elffile import ELFFile
 from pathlib import Path
 import json
 import threading
 import time
+from uuid import uuid4
 
 from .engine import Machine, FirmwareError
 from .compiler import Compiler
 from .board import MAPPING
 from .debugger import Debugger
+from .auto_wiring import AutoWiring
+from .erts import configure_exercise
 
 ROOT = Path(__file__).resolve().parents[1]
 CATALOG = json.loads((ROOT / 'examples/catalog.json').read_text(encoding='utf-8'))
+
+
+class AlreadyRunning(ValueError):
+    def __init__(self):
+        super().__init__('Program is already running.')
 
 
 class Runtime:
@@ -31,6 +41,9 @@ class Runtime:
         self.name = 'No firmware loaded'
         self.diagnostics = 'Compile Embedded C or upload an Intel HEX file.'
         self.compiler = Compiler()
+        self._exercise = None
+        self._firmware_id = None
+        self._before_exercise = None
         self.thread = None
         if start_worker:
             self.thread = threading.Thread(target=self._worker, name='lpc1768-cpu', daemon=True)
@@ -41,10 +54,10 @@ class Runtime:
             self.wake.wait(.1)
             if not self.wake.is_set():
                 continue
-            self._run_slice()
-            # Yield to API/input threads without adding a 2 ms floor to each
-            # firmware slice (the user's timer polling interval can be 1 ms).
-            time.sleep(0)
+            cooperative = self._run_slice()
+            # Leave time for other desktop apps between bounded bursts.
+            # Short periodic matches use the original scheduling cadence.
+            time.sleep(.003 if cooperative else 0)
 
     def _run_slice(self):
         with self.lock:
@@ -59,17 +72,45 @@ class Runtime:
                 fast = (self.realtime and not self.debugger.breakpoints
                         and not (self.machine.board.has_signal_connection('SEG')
                                  and self.machine.board.has_signal_connection('DIG')))
-                self.machine.run(20000, timeout_us=1000, until=limit, fast=fast)
+                cooperative = fast and self.board_model == 'om11043'
+                # Keep the wall-clock deadline, but let firmware that does
+                # most of its work in RAM retire more instructions per burst.
+                bulk = cooperative and not self._needs_fast_service()
+                budget = 240000 if bulk else (6000 if cooperative else 20000)
+                self.machine.run(budget, timeout_us=2000 if bulk else 1000,
+                                 until=limit, fast=fast)
+                if self.machine.reset_requested:
+                    self._system_reset()
+                    return
+                if self.machine.auto_wiring:
+                    self.machine.auto_wiring.gpio_outputs(self.machine)
                 self.debugger.complete_slice(limit)
                 if self.debugger.hit:
-                    self.machine.pause_clock()
+                    self.machine.pause_clock(debug=True)
                     self.status = 'paused'
                     self.wake.clear()
+                return cooperative and not self._needs_fast_service()
             except FirmwareError as e:
                 self.status = 'error'
                 self.diagnostics = str(e)
                 self.wake.clear()
                 self.machine.pause_clock()
+
+    def _needs_fast_service(self):
+        machine = self.machine
+        systick = machine.systick
+        if systick.ctrl & 1 and (not systick.ctrl & 4
+                or 250 * (systick.load + 1) <= machine.core_clock_hz()):
+            return True
+        for timer in machine.timers.values():
+            if timer.powered and timer.running:
+                match_control = timer.read(0x14)
+                for channel in range(4):
+                    if match_control & (2 << (3 * channel)):
+                        period = (timer.read(0xC) + 1) * (timer.read(0x18 + channel * 4) + 1)
+                        if 250 * period <= machine.peripheral_clock_hz(timer.base):
+                            return True
+        return False
 
     def close(self):
         self.closed.set()
@@ -80,6 +121,9 @@ class Runtime:
             with self.lock:
                 self.machine.pause_clock()
                 self._dispose(self.machine)
+                if self._before_exercise is not None:
+                    self._dispose(self._before_exercise[0])
+                    self._before_exercise = None
 
     @staticmethod
     def _dispose(machine):
@@ -88,6 +132,23 @@ class Runtime:
         close = getattr(machine.uc, 'close', None)
         if close is not None:
             close()
+
+    def _system_reset(self):
+        # Replace Unicorn only once the MMIO callback has returned. Preserve
+        # SRAM, latched reset sources, external connections and execution mode.
+        old = self.machine
+        old.pause_clock()
+        candidate = Machine(old.hex_text, realtime=self.realtime, board_model=self.board_model)
+        for base in (0x10000000, 0x2007C000):
+            candidate.uc.mem_write(base, bytes(old.uc.mem_read(base, 0x8000)))
+        candidate.regs[Machine.SC + 0x180] = old.regs[Machine.SC + 0x180] | old.reset_source
+        candidate.watchdog.status = old.watchdog.status & old.watchdog.TIMEOUT
+        self._replace(candidate)
+        self.debugger.attach(candidate)
+        if self.status == 'running':
+            candidate.resume_clock()
+        self.diagnostics = ('Watchdog reset.' if old.reset_source == old.watchdog.RESET_CAUSE
+                            else 'Firmware requested a system reset.')
 
     def _replace(self, candidate):
         previous = self.machine
@@ -104,23 +165,91 @@ class Runtime:
             b.pots = dict(old.pots)
             b.sw2, b.sw2_pin = old.sw2, old.sw2_pin
             b.keys = set(old.keys)
+        else:
+            board = candidate.board
+            board.wires = [edge[:] for edge in previous.board.wires]
+            board.switches = previous.board.switches.copy()
+            board.inputs = previous.board.inputs.copy()
+            for name, slot in previous.board.parts.items():
+                board.component('place',dict(part=name,slot=slot))
+            candidate.buses.eeprom[:] = previous.buses.eeprom
+            candidate.buses.ram[:] = previous.buses.ram
+            candidate.buses.spi_modes.update(previous.buses.spi_modes)
+            for device,memory in previous.buses.memories.items():
+                if '#' in device and device in board.parts:
+                    candidate.buses.memories[device]=memory.copy()
+            for suffix,tools in board.banks.items():
+                tools.configure(previous.board.banks[suffix].generator)
+            candidate.uart1.connect_esp(previous.uart1.esp_enabled)
+            candidate.uarts[3].connect_esp(previous.uarts[3].esp_enabled)
+            board.pots.update(previous.board.pots)
+            board.keys.update(previous.board.keys)
+            board.rebuild()
+        # Reset and firmware replacement retain the virtual VBAT domain.
+        candidate.rtc = previous.rtc
+        candidate.auto_wiring = previous.auto_wiring
         candidate.observe()
         self.machine = candidate
         self._dispose(previous)
 
-    def load(self, text, name='Uploaded HEX', diagnostics='HEX loaded and validated.', *, elf: bytes = b''):
+    def _restore_before_exercise(self):
+        previous = self._before_exercise
+        self.machine.pause_clock()
+        self._dispose(self.machine)
+        (self.machine, self.debugger, self.loaded,
+         self.status, self.name, self.diagnostics, self._firmware_id) = previous
+        self._before_exercise = self._exercise = None
+        self.wake.clear()
+
+    def cancel_exercise(self, name):
+        with self.lock:
+            if self._exercise is None or self._exercise != name:
+                raise ValueError('This exercise is no longer active.')
+            self._restore_before_exercise()
+            return self.snapshot()
+
+    def require_stopped(self):
+        if self.status == 'running':
+            raise AlreadyRunning()
+
+    def load(self, text, name='Uploaded HEX', diagnostics='HEX loaded and validated.', *,
+             elf: bytes = b'', exercise=None, auto_wire=False, preset=False):
         candidate = Machine(text, realtime=self.realtime,
                             board_model=self.board_model) # validation is atomic
         try:
             debugger = Debugger(candidate, elf)
+            esp = False
+            if elf and self.board_model == "om11043":
+                symbols = ELFFile(BytesIO(elf)).get_section_by_name(".symtab")
+                esp = bool(symbols and symbols.get_symbol_by_name("__lpc_sim_esp8266"))
+            if preset:
+                configure_exercise(candidate, exercise)
         except Exception:
             self._dispose(candidate)
             raise
         with self.lock:
             self.machine.pause_clock()
-            self._replace(candidate)
+            if exercise is not None:
+                if self._before_exercise is None:
+                    self._before_exercise = (self.machine, self.debugger, self.loaded,
+                                             self.status, self.name, self.diagnostics,
+                                             self._firmware_id)
+                else:
+                    self._dispose(self.machine)
+                self.machine = candidate
+            else:
+                if self._before_exercise is not None:
+                    self._restore_before_exercise()
+                if self.machine.auto_wiring:
+                    self.machine.auto_wiring.clear(self.machine.board)
+                self._replace(candidate)
+            self._exercise = exercise
+            if self.board_model == "om11043":
+                candidate.auto_wiring = AutoWiring(auto_wire, exercise)
+                candidate.uart1.connect_esp(esp)
             self.debugger = debugger
             self.loaded = True
+            self._firmware_id = uuid4().hex
             self.name, self.status = name, 'ready'
             self.diagnostics = diagnostics
             self.wake.clear()
@@ -128,12 +257,20 @@ class Runtime:
 
     def compile(self, source, language="c"):
         result = self.compiler.compile(source) if language == "c" else self.compiler.compile(source, language=language)
-        state = self.load(result.hex, 'Compiled assembly program' if language == 'asm' else 'Compiled C program', result.diagnostics, elf=getattr(result, 'elf', b''))
+        return self._load_compilation(result, language)
+
+    def compile_project(self, files):
+        return self._load_compilation(self.compiler.compile_project(files), "c")
+
+    def _load_compilation(self, result, language):
+        state = self.load(result.hex, 'Compiled assembly program' if language == 'asm' else 'Compiled C program',
+                          result.diagnostics, elf=getattr(result, 'elf', b''), auto_wire=language == 'c')
         return {'state':state,'hex':result.hex,'diagnostics':result.diagnostics}
 
     def control(self, action):
         with self.lock:
             if action in ('run','resume'):
+                self.require_stopped()
                 if not self.loaded:
                     raise ValueError('Compile or upload firmware before running.')
                 if self.machine.error:
@@ -143,15 +280,20 @@ class Runtime:
                 self.machine.resume_clock()
                 self.wake.set()
             elif action == 'pause':
-                self.machine.pause_clock()
+                self.machine.pause_clock(debug=self.status in ('running', 'paused'))
                 if self.status == 'running':
                     self.status = 'paused'
                 self.wake.clear()
             elif action in ('stop','reset'):
                 running = self.status == 'running' and action == 'reset'
                 self.machine.pause_clock()
-                self._replace(Machine(self.machine.hex_text, realtime=self.realtime,
-                                      board_model=self.board_model))
+                candidate = Machine(self.machine.hex_text, realtime=self.realtime,
+                                    board_model=self.board_model)
+                if action == 'reset':
+                    rsid = Machine.SC + 0x180
+                    candidate.regs[rsid] = (self.machine.regs[rsid] & ~self.machine.watchdog.RESET_CAUSE) | 2
+                    candidate.watchdog.status = self.machine.watchdog.status & self.machine.watchdog.TIMEOUT
+                self._replace(candidate)
                 self.debugger.attach(self.machine)
                 self.status = 'running' if running else ('ready' if self.loaded else 'empty')
                 self.diagnostics = 'MCU reset. Ribbon cables, patch wires and jumper settings retained.'
@@ -187,7 +329,7 @@ class Runtime:
                     raise ValueError('Compile or upload firmware before stepping.')
                 if self.machine.error:
                     raise ValueError('Reset the firmware after a runtime error.')
-                self.machine.pause_clock()
+                self.machine.pause_clock(debug=True)
                 self.wake.clear()
                 self.status = 'paused'
                 self.debugger.hit = False
@@ -195,7 +337,13 @@ class Runtime:
                 self.debugger.stepping = True
                 try:
                     self.machine.run(count, timeout_us=100000)
-                    self.debugger.stop_reason = 'step'
+                    if self.machine.auto_wiring:
+                        self.machine.auto_wiring.gpio_outputs(self.machine)
+                    if self.machine.reset_requested:
+                        self._system_reset()
+                        self.debugger.stop_reason = 'reset'
+                    else:
+                        self.debugger.stop_reason = 'step'
                 except FirmwareError as e:
                     self.status = 'error'
                     self.diagnostics = str(e)
@@ -291,27 +439,43 @@ class Runtime:
                 highlight.update(b.endpoint(end)[0] for end in wire)
             return {'ok':not issues,'issues':issues,'highlight':sorted(highlight)}
 
-    def uart1_receive(self, data):
-        if self.board_model != 'om11043':
-            raise ValueError('UART1 is available on the OM11043 board only.')
+    def _serial_port(self, port):
+        if port is None:
+            if self.board_model != 'om11043':
+                raise ValueError('The default UART1 console is on OM11043. Specify a port for ALS.')
+            port = 1  # legacy virtual UART1 console
+        if type(port) is not int or port not in range(4):
+            raise ValueError('UART port must be an integer from 0 through 3.')
+        return self.machine.uarts[port]
+
+    def uart_receive(self, data):
         if not isinstance(data, dict):
             raise ValueError('Expected a JSON object.')
         with self.lock:
+            self.machine._tick_timers_now()
+            uart = self._serial_port(data.get('port'))
             payload = _uart1_payload(data)
-            accepted, dropped = self.machine.uart1.receive_bytes(payload)
-            return {**self.snapshot(), 'accepted': accepted, 'dropped': dropped}
+            accepted, dropped = uart.receive_bytes(payload)
+            return {**self.snapshot(), 'port': uart.number, 'accepted': accepted, 'dropped': dropped}
+
+    def uart_transmit(self, port=None):
+        with self.lock:
+            self.machine._tick_timers_now()
+            uart = self._serial_port(port)
+            data = uart.drain_transmit()
+            return {**self.snapshot(), 'port': uart.number, 'bytes': list(data)}
+
+    def uart1_receive(self, data):
+        return self.uart_receive(data)
 
     def uart1_transmit(self):
-        if self.board_model != 'om11043':
-            raise ValueError('UART1 is available on the OM11043 board only.')
-        with self.lock:
-            data = self.machine.uart1.drain_transmit()
-            return {**self.snapshot(), 'bytes': list(data)}
+        return self.uart_transmit()
 
     def snapshot(self):
         with self.lock:
             return {**self.machine.snapshot(),'status':self.status,'loaded':self.loaded,
-                    'firmwareName':self.name,'diagnostics':self.diagnostics}
+                    'firmwareName':self.name,'diagnostics':self.diagnostics,
+                    'exerciseId':self._exercise,'firmwareId':self._firmware_id}
 
 
 def _uart1_payload(data):
@@ -331,5 +495,5 @@ def _uart1_payload(data):
     except (ValueError, TypeError, binascii.Error) as e:
         raise ValueError('Invalid base64 bytes.') from e
     if len(payload) > 4096:
-        raise ValueError('At most 4096 bytes per UART1 receive request.')
+        raise ValueError('At most 4096 bytes per UART receive request.')
     return payload

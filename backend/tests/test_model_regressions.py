@@ -85,7 +85,10 @@ def test_offline_stop_match_freezes_prescaler_at_match_then_resumes():
     timer = 0x40004000
     for offset, value in [(0xC, 9), (0x18, 2), (0x14, 5), (4, 1)]:
         m.write_word(timer + offset, value)
-    m.ticks += 100  # 25 PCLKs, with stop occurring at PCLK 20.
+    m.ticks += 80  # TC reaches MR0 at PCLK 20 and stops one PCLK later.
+    assert m.read_word(timer + 8) == 2
+    assert m.read_word(timer + 4) == 1
+    m.ticks += 20
     assert m.read_word(timer + 8) == 2
     assert m.read_word(timer + 0x10) == 0
     assert m.read_word(timer + 4) == 0

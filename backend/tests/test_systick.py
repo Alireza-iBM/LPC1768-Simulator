@@ -124,3 +124,53 @@ int main(void) { while (1) {} }
     assert m.active_irq is None
     m._deliver_irq()
     assert m.active_irq == 1
+
+
+def test_stclk_pin_mux_drives_compiled_systick_handler():
+    import struct
+
+    source = """
+    #include <LPC17xx.h>
+    #define LOG (*(volatile unsigned *)0x10007000)
+    void SysTick_Handler(void) { LOG++; }
+    int main(void) {
+        SysTick->LOAD = 1;
+        SysTick->VAL = 0;
+        SysTick->CTRL = SysTick_CTRL_ENABLE_Msk | SysTick_CTRL_TICKINT_Msk;
+        while (1) {}
+    }
+    """
+    m = Machine(Compiler().compile(source).hex, board_model="om11043")
+    m.board.patch({"op": "add", "a": "S1", "b": "P3.26"})
+    m.observe()
+    m.run(5000)
+
+    def toggle():
+        m.board.patch({"op": "switch", "id": "S1"})
+        m.observe()
+        m.run(100)
+
+    toggle()
+    toggle()
+    assert m.read_word(BASE + 8) == 0
+    m.write_word(m.PIN + 0x1C, 1 << 20)  # PINSEL7 P3.26 function 1
+    assert m.read_word(BASE + 8) == 0
+    toggle()  # rising: reload
+    assert m.read_word(BASE + 8) == 1
+    toggle()  # falling: ignored
+    assert m.read_word(BASE + 8) == 1
+    toggle()  # rising: 1 -> 0
+    assert m.read_word(BASE) & (1 << 16)
+    assert struct.unpack("<I", m.uc.mem_read(0x10007000, 4))[0] == 1
+
+
+def test_stcalib_lpc1768_writable_bits_do_not_reload_counter():
+    m = machine()
+    m.write_word(BASE + 4, 3)
+    m.write_word(BASE + 12, 0x7F001234)
+    assert m.read_word(BASE + 12) == 0x40001234
+    assert m.read_word(BASE + 4) == 3
+    assert m.read_word(BASE + 8) == 0
+    m.write_word(BASE + 12, 0x80000001)
+    m.write_word(BASE, 1)
+    assert m.read_word(BASE) == 5  # NOREF forces the core clock

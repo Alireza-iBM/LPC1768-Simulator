@@ -257,9 +257,23 @@ class Board:
         self._floating = floating
         return levels
 
+    def analog_voltage(self, terminal):
+        # The ALS connectors have no arbitrary analog generator. JP5 is
+        # the connection to the DAC pad, and GND is a digital net driver.
+        for group in self.groups():
+            if terminal in group:
+                if 'GND' in group:
+                    return 0.0
+                if 'P0.26' in group:
+                    return self.machine.dac.voltage()
+        return None
+
     def sampled_gpio(self, port):
         """Resolved external pads as bit masks, using fresh dynamic signals."""
         self.signals()
+        return self.cached_gpio(port)
+
+    def cached_gpio(self, port):
         return self._port_masks[port], self._port_values[port]
 
     def wiring_snapshot(self, levels):

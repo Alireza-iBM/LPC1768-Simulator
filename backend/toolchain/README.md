@@ -4,8 +4,9 @@ These sources replace the original dependency on the local Keil installation.
 The native and browser compilers use the same Cortex-M3 startup, vector table,
 register definitions, default clock configuration, and memory layout.
 
-* `LPC17xx.h` defines the registers modeled by this lab at the offsets in NXP
-  UM10360. It is an independently authored subset, not a complete vendor SDK.
+* `LPC17xx.h` loads the LPC17xx device header and CMSIS-Core. A register
+  declaration allows compilation and does not imply a functioning hardware model.
+  See cmsis/README.md for sources and licensing.
 * `startup.c` copies initialized data from flash, clears BSS, sets the default
   clock, and calls `main`. Weak vector handlers can be replaced by firmware.
 * `system.c` defaults to 100 MHz, matching the original Keil lab configuration.
@@ -40,7 +41,7 @@ Intel HEX. A freestanding program does not automatically gain an operating
 system, host filesystem, terminal, or unsupported MCU peripherals. Legacy Keil
 inline assembly and ARMCC-specific language extensions may require translation.
 
-The startup clock writes implement the simulator's clock-register subset.
-They do not implement the complete hardware oscillator and PLL lock/feed
-sequence. Use a board vendor's complete startup and SDK before flashing code
-onto real silicon.
+SystemInit programs PLL0 using the feed sequence and sets the Flash timing
+for 100 MHz. PLL0 and PLL1 lock immediately in the simulator. The clock
+uses committed settings, so rebuild older portable firmware that wrote
+PLL0CON/CFG without feeding the PLL. Use the vendor SDK for real silicon.

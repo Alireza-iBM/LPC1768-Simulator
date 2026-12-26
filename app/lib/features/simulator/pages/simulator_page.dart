@@ -1,5 +1,9 @@
+import '../../../app/output_lights.dart';
+
+import 'package:flutter_application_embeddedsystems/app/language.dart';
 
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
@@ -10,77 +14,31 @@ import '../../../core/backend/backend_api.dart';
 import '../../../core/backend/backend_controller.dart';
 
 class SimulatorPage extends StatefulWidget {
-  const SimulatorPage({super.key});
+  const SimulatorPage({required this.sourceController, super.key});
+
+  final TextEditingController sourceController;
 
   @override
   State<SimulatorPage> createState() => _SimulatorPageState();
 }
 
 class _SimulatorPageState extends State<SimulatorPage> {
-  final TextEditingController _sourceController = TextEditingController();
-
-  List<({String id, String title})> _examples = const [];
-
-  String? _selectedExample;
+  TextEditingController get _sourceController => widget.sourceController;
 
   bool _busy = false;
 
   String? _message;
 
   String? _error;
+  String? _exercise;
+  String _exerciseFile = 'main.c';
+  Map<String, String> _exerciseSources = const {};
+  final _exerciseDrafts = <String, Map<String, String>>{};
+  final _exerciseController = TextEditingController();
 
-  BackendController get _backend =>
-      AppDependenciesScope.of(context).backend;
+  BackendController get _backend => AppDependenciesScope.of(context).backend;
 
   BoardSnapshot get _snapshot => _backend.board;
-
-  @override
-  void initState() {
-    super.initState();
-
-    unawaited(_loadCatalog());
-  }
-
-  Future<void> _loadCatalog() async {
-    for (var attempt = 0; attempt < 60; attempt++) {
-      await Future<void>.delayed(const Duration(milliseconds: 500));
-
-      if (!mounted) {
-        return;
-      }
-
-      if (!_backend.isReady) {
-        continue;
-      }
-
-      try {
-        final info = await _backend.getInfo();
-
-        if (!mounted) {
-          return;
-        }
-
-        final exercises = info['exercises'] is List
-            ? info['exercises'] as List
-            : const [];
-
-        setState(() {
-          _examples = [
-            for (final item in exercises)
-              if (item is Map<String, dynamic> &&
-                  item['id'] is String &&
-                  item['title'] is String)
-                (
-                  id: item['id'] as String,
-                  title: item['title'] as String,
-                ),
-          ];
-        });
-
-        return;
-      } catch (_) {}
-    }
-  }
 
   Future<void> _run(Future<void> Function() action) async {
     if (_busy) {
@@ -96,10 +54,14 @@ class _SimulatorPageState extends State<SimulatorPage> {
     try {
       await action();
     } on ApiException catch (error) {
-      setState(() {
-        _error = error.message;
-      });
+      if (!mounted) return;
+      setState(() => _error = error.message);
+      if (error.statusCode == 409) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: UiText(error.message)));
+      }
     } catch (error) {
+      if (!mounted) return;
       setState(() {
         _error = '$error';
       });
@@ -112,24 +74,80 @@ class _SimulatorPageState extends State<SimulatorPage> {
     }
   }
 
-  Future<void> _loadExampleSource() async {
-    final id = _selectedExample;
+  @override
+  void dispose() {
+    _exerciseController.dispose();
+    super.dispose();
+  }
 
-    if (id == null) {
+  Future<void> _selectExercise(String id) async {
+    if (id.isEmpty) {
+      setState(() {
+        _exercise = null;
+        _error = null;
+        _message = null;
+      });
       return;
     }
-
     await _run(() async {
-      final result = await _backend.getExample(id);
-
-      final source = result['source'];
-
-      setState(() {
-        _sourceController.text = source is String ? source : '';
-        _message = 'Reference source loaded into the editor. It targets the '
-            'ALS trainer GPIO assignments — adapt the pins for the '
-            'OM11043 DIP mapping before compiling.';
+      final result = await _backend.getExerciseSource(id);
+      if (!mounted) return;
+      final files =
+          (result['files'] as Map?)?.cast<String, String>() ??
+          {'main.c': result['source'] as String};
+      final settings = AppDependenciesScope.of(context).settings;
+      final saved = settings?.exerciseDraft(id);
+      _exerciseDrafts.putIfAbsent(id, () {
+        if (saved == null) return {};
+        final parsed = jsonDecode(saved) as Map<String, dynamic>;
+        return {
+          for (final entry in parsed.entries)
+            if (files.containsKey(entry.key) && entry.value is String)
+              entry.key: entry.value as String,
+        };
       });
+      setState(() {
+        _exercise = id;
+        _exerciseSources = files;
+        _showExerciseFile('main.c');
+      });
+    });
+  }
+
+  void _showExerciseFile(String file) {
+    _exerciseFile = file;
+    _exerciseController.value = TextEditingValue(
+      text: _exerciseDrafts[_exercise]?[file] ?? _exerciseSources[file]!,
+    );
+  }
+
+  void _updateExerciseDraft(String value) {
+    final files = _exerciseDrafts.putIfAbsent(_exercise!, () => {});
+    if (value == _exerciseSources[_exerciseFile]) {
+      files.remove(_exerciseFile);
+    } else {
+      files[_exerciseFile] = value;
+    }
+  }
+
+  Future<void> _saveExerciseDraft() async {
+    final id = _exercise;
+    if (id == null) return;
+    await _run(() async {
+      final settings = AppDependenciesScope.of(context).settings;
+      settings?.setExerciseDraft(id, jsonEncode(_exerciseDrafts[id] ?? {}));
+      setState(() => _message = 'Exercise draft saved.');
+    });
+  }
+
+  Future<void> _runExercise(String id) async {
+    final edits = _exerciseDrafts[id] ?? const <String, String>{};
+    await _run(() async {
+      await _backend.runExercise(
+        id,
+        source: _exerciseSources.length == 1 ? edits['main.c'] : null,
+        files: _exerciseSources.length > 1 && edits.isNotEmpty ? edits : null,
+      );
     });
   }
 
@@ -137,6 +155,7 @@ class _SimulatorPageState extends State<SimulatorPage> {
     await _run(() async {
       final result = await _backend.compile(_sourceController.text);
 
+      if (!mounted) return;
       final diagnostics = result['diagnostics'] as String? ?? '';
 
       setState(() {
@@ -162,7 +181,9 @@ class _SimulatorPageState extends State<SimulatorPage> {
 
       final hex = await File(file.path!).readAsString();
 
+      if (!mounted) return;
       await _backend.loadFirmware(hex, file.name);
+      if (!mounted) return;
 
       setState(() {
         _message = 'Firmware uploaded: ${file.name}';
@@ -177,44 +198,56 @@ class _SimulatorPageState extends State<SimulatorPage> {
   }
 
   @override
-  void dispose() {
-    _sourceController.dispose();
-    super.dispose();
-  }
-
-  @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
 
     return AnimatedBuilder(
       animation: _backend,
       builder: (context, _) {
-        return SingleChildScrollView(
-          padding: const EdgeInsets.all(28),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                'Simulator',
-                style: theme.textTheme.headlineMedium?.copyWith(
-                  fontWeight: FontWeight.w700,
-                ),
-              ),
-              const SizedBox(height: 6),
-              Text(
-                'Compile, upload and run firmware on the backend simulator',
-                style: theme.textTheme.bodyMedium?.copyWith(
-                  color: theme.colorScheme.onSurfaceVariant,
-                ),
-              ),
-              const SizedBox(height: 24),
-              _buildFirmwareCard(theme),
-              const SizedBox(height: 20),
-              _buildEditorCard(theme),
-              const SizedBox(height: 20),
+        return LayoutBuilder(
+          builder: (context, bounds) {
+            final controls = [
+              UiText('Simulator', style: theme.textTheme.headlineMedium),
               _buildControlCard(theme),
-            ],
-          ),
+              if (_backend.ertsExercises.isNotEmpty) _buildExercises(),
+              ExpansionTile(
+                title: const UiText('Firmware details'),
+                children: [_buildFirmwareCard(theme)],
+              ),
+            ];
+            final twoPanes = bounds.maxWidth >= 1000 && bounds.maxHeight >= 410;
+            if (!twoPanes) {
+              return ListView(
+                padding: const EdgeInsets.all(10),
+                children: [
+                  ...controls.take(controls.length - 1),
+                  _buildEditorCard(
+                    theme,
+                    lines: bounds.maxHeight < 580 ? 6 : 10,
+                  ),
+                  controls.last,
+                ],
+              );
+            }
+            return Row(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Expanded(
+                  child: ListView(
+                    padding: const EdgeInsets.fromLTRB(12, 12, 4, 12),
+                    primary: false,
+                    children: controls,
+                  ),
+                ),
+                Expanded(
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(4, 12, 12, 12),
+                    child: _buildEditorCard(theme, fill: true),
+                  ),
+                ),
+              ],
+            );
+          },
         );
       },
     );
@@ -225,7 +258,7 @@ class _SimulatorPageState extends State<SimulatorPage> {
 
     return Card(
       child: Padding(
-        padding: const EdgeInsets.all(22),
+        padding: const EdgeInsets.all(12),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -234,7 +267,7 @@ class _SimulatorPageState extends State<SimulatorPage> {
                 Icon(Icons.memory, color: theme.colorScheme.primary),
                 const SizedBox(width: 10),
                 Expanded(
-                  child: Text(
+                  child: UiText(
                     'Backend firmware state',
                     style: theme.textTheme.titleLarge?.copyWith(
                       fontWeight: FontWeight.w600,
@@ -243,7 +276,7 @@ class _SimulatorPageState extends State<SimulatorPage> {
                 ),
               ],
             ),
-            const SizedBox(height: 16),
+            const SizedBox(height: 8),
             Wrap(
               spacing: 8,
               runSpacing: 8,
@@ -267,14 +300,11 @@ class _SimulatorPageState extends State<SimulatorPage> {
             ),
             if (board.diagnostics != null && board.diagnostics!.isNotEmpty) ...[
               const SizedBox(height: 12),
-              Text(
-                board.diagnostics!,
-                style: theme.textTheme.bodySmall,
-              ),
+              UiText(board.diagnostics!, style: theme.textTheme.bodySmall),
             ],
             if (board.error != null && board.error!.isNotEmpty) ...[
               const SizedBox(height: 8),
-              Text(
+              UiText(
                 'Runtime error: ${board.error}',
                 style: theme.textTheme.bodySmall?.copyWith(
                   color: theme.colorScheme.error,
@@ -287,110 +317,198 @@ class _SimulatorPageState extends State<SimulatorPage> {
     );
   }
 
-  Widget _buildEditorCard(ThemeData theme) {
+  Widget _buildExercises() {
+    final exercises = _backend.ertsExercises;
+    final id = _exercise;
+    final active = _snapshot.exerciseId;
+    final ready = _backend.isReady && !_busy;
     return Card(
       child: Padding(
-        padding: const EdgeInsets.all(22),
+        padding: const EdgeInsets.all(12),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(
+            Wrap(
+              spacing: 12,
+              runSpacing: 8,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                DropdownButton<String>(
+                  value: id ?? '',
+                  items: [
+                    const DropdownMenuItem(
+                      value: '',
+                      child: UiText('Custom firmware'),
+                    ),
+                    for (final item in exercises)
+                      DropdownMenuItem(
+                        value: item['id'] as String,
+                        child: UiText(item['title'] as String),
+                      ),
+                  ],
+                  onChanged: ready
+                      ? (value) => unawaited(_selectExercise(value!))
+                      : null,
+                ),
+                if (id != null)
+                  FilledButton.icon(
+                    onPressed: ready && _snapshot.status != 'running'
+                        ? () => unawaited(_runExercise(id))
+                        : null,
+                    icon: const Icon(Icons.play_arrow),
+                    label: const UiText('Load exercise circuit and run'),
+                  ),
+                if (active != null)
+                  OutlinedButton.icon(
+                    onPressed: ready
+                        ? () => unawaited(
+                            _run(() async {
+                              await _backend.cancelExercise(active);
+                              if (mounted) {
+                                setState(() => _message = 'Exercise canceled.');
+                              }
+                            }),
+                          )
+                        : null,
+                    icon: const Icon(Icons.stop_circle_outlined),
+                    label: const UiText('Cancel exercise'),
+                  ),
+                if (active == 'button_led')
+                  OutlinedButton(
+                    onPressed: ready && _snapshot.status == 'running'
+                        ? () => unawaited(
+                            _run(() async {
+                              final lab = _snapshot.raw['lab'] as Map?;
+                              if ((lab?['switches'] as Map?)?['S1'] == 0) {
+                                await _backend.patchLab({
+                                  'op': 'switch',
+                                  'id': 'S1',
+                                });
+                              }
+                              await _backend.patchLab({
+                                'op': 'switch',
+                                'id': 'S1',
+                              });
+                            }),
+                          )
+                        : null,
+                    child: const UiText('Press S1'),
+                  ),
+              ],
+            ),
+            for (final spec in exercises)
+              if (spec['id'] == id) UiText(spec['hint'] as String),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildEditorCard(
+    ThemeData theme, {
+    int lines = 10,
+    bool fill = false,
+  }) {
+    final viewingExercise = _exercise != null;
+    final editor = TextField(
+      textDirection: TextDirection.ltr,
+      controller: viewingExercise ? _exerciseController : _sourceController,
+      onChanged: viewingExercise ? _updateExerciseDraft : null,
+      enabled: !_busy,
+      maxLines: fill ? null : lines,
+      expands: fill,
+      textAlignVertical: TextAlignVertical.top,
+      style: theme.textTheme.bodySmall?.copyWith(fontFamily: 'monospace'),
+      decoration: InputDecoration(
+        labelText: viewingExercise
+            ? _exerciseFile
+            : tr(context, 'Embedded C source'),
+        border: OutlineInputBorder(),
+        hintText: tr(context, 'Write or paste firmware C source here…'),
+      ),
+    );
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(12),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            UiText(
               'Firmware source',
               style: theme.textTheme.titleMedium?.copyWith(
                 fontWeight: FontWeight.w600,
               ),
             ),
             const SizedBox(height: 12),
-            Wrap(
-              spacing: 12,
-              runSpacing: 10,
-              crossAxisAlignment: WrapCrossAlignment.center,
-              children: [
-                SizedBox(
-                  width: 360,
-                  child: DropdownButtonFormField<String>(
-                    initialValue: _selectedExample,
-                    decoration: const InputDecoration(
-                      labelText: 'Reference example',
-                      border: OutlineInputBorder(),
+            if (viewingExercise &&
+                AppDependenciesScope.of(context).settings != null)
+              Align(
+                alignment: AlignmentDirectional.centerStart,
+                child: TextButton.icon(
+                  onPressed: _busy
+                      ? null
+                      : () => unawaited(_saveExerciseDraft()),
+                  icon: const Icon(Icons.save_outlined),
+                  label: const UiText('Save exercise draft'),
+                ),
+              ),
+            if (viewingExercise && _exerciseSources.length > 1)
+              DropdownButton<String>(
+                value: _exerciseFile,
+                items: [
+                  for (final name in _exerciseSources.keys)
+                    DropdownMenuItem(
+                      value: name,
+                      child: Text(name, textDirection: TextDirection.ltr),
                     ),
-                    items: [
-                      for (final example in _examples)
-                        DropdownMenuItem(
-                          value: example.id,
-                          child: Text(
-                            '${example.id} — ${example.title}',
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                        ),
-                    ],
-                    onChanged: (value) =>
-                        setState(() => _selectedExample = value),
+                ],
+                onChanged: _busy
+                    ? null
+                    : (name) => setState(() => _showExerciseFile(name!)),
+              ),
+            if (!viewingExercise)
+              Wrap(
+                spacing: 12,
+                runSpacing: 10,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  TextButton(
+                    onPressed: _busy ? null : _sourceController.clear,
+                    child: const UiText('Clear source'),
+                  ),
+                  OutlinedButton.icon(
+                    onPressed: !_busy && _backend.isReady
+                        ? () => unawaited(_uploadHex())
+                        : null,
+                    icon: const Icon(Icons.upload_file),
+                    label: const UiText('Upload HEX'),
+                  ),
+                  FilledButton.icon(
+                    onPressed: !_busy && _backend.isReady
+                        ? () => unawaited(_compile())
+                        : null,
+                    icon: const Icon(Icons.build),
+                    label: const UiText('Compile & load'),
+                  ),
+                ],
+              ),
+            const SizedBox(height: 12),
+            if (fill) Expanded(child: editor) else editor,
+            const SizedBox(height: 12),
+            if (_message != null || _error != null)
+              ConstrainedBox(
+                constraints: BoxConstraints(maxHeight: fill ? 84 : 130),
+                child: SingleChildScrollView(
+                  primary: false,
+                  child: SelectableText(
+                    _error ?? tr(context, _message!),
+                    textDirection: TextDirection.ltr,
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: _error == null ? null : theme.colorScheme.error,
+                    ),
                   ),
                 ),
-                OutlinedButton(
-                  onPressed:
-                      _selectedExample != null && !_busy && _backend.isReady
-                          ? () => unawaited(_loadExampleSource())
-                          : null,
-                  child: const Text('Load source'),
-                ),
-                OutlinedButton.icon(
-                  onPressed: !_busy && _backend.isReady
-                      ? () => unawaited(_uploadHex())
-                      : null,
-                  icon: const Icon(Icons.upload_file),
-                  label: const Text('Upload HEX'),
-                ),
-                FilledButton.icon(
-                  onPressed: !_busy && _backend.isReady
-                      ? () => unawaited(_compile())
-                      : null,
-                  icon: const Icon(Icons.build),
-                  label: const Text('Compile & load'),
-                ),
-              ],
-            ),
-            const SizedBox(height: 12),
-            TextField(
-              controller: _sourceController,
-              enabled: !_busy,
-              maxLines: 16,
-              style: theme.textTheme.bodySmall?.copyWith(
-                fontFamily: 'monospace',
               ),
-              decoration: const InputDecoration(
-                labelText: 'Embedded C source',
-                border: OutlineInputBorder(),
-                hintText: 'Write or paste firmware C source here…',
-              ),
-            ),
-            const SizedBox(height: 12),
-            Text(
-              'The reference examples were written for the ALS trainer '
-              'board GPIO assignments. Adapt pin usage to the verified '
-              'OM11043 DIP mapping (Hardware page) before compiling for '
-              'the onboard LEDs.',
-              style: theme.textTheme.bodySmall?.copyWith(
-                color: theme.colorScheme.onSurfaceVariant,
-              ),
-            ),
-            if (_message != null) ...[
-              const SizedBox(height: 12),
-              Text(
-                _message!,
-                style: theme.textTheme.bodySmall,
-              ),
-            ],
-            if (_error != null) ...[
-              const SizedBox(height: 8),
-              Text(
-                'Error: $_error',
-                style: theme.textTheme.bodySmall?.copyWith(
-                  color: theme.colorScheme.error,
-                ),
-              ),
-            ],
           ],
         ),
       ),
@@ -399,50 +517,50 @@ class _SimulatorPageState extends State<SimulatorPage> {
 
   Widget _buildControlCard(ThemeData theme) {
     final ready = _backend.isReady && !_busy;
+    final canRunLoaded =
+        ready &&
+        _snapshot.loaded &&
+        _snapshot.status != 'running' &&
+        (_exercise == null || _exercise == _snapshot.exerciseId);
 
     return Card(
       child: Padding(
-        padding: const EdgeInsets.all(22),
+        padding: const EdgeInsets.all(12),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(
+            UiText(
               'Simulation control',
               style: theme.textTheme.titleMedium?.copyWith(
                 fontWeight: FontWeight.w600,
               ),
             ),
-            const SizedBox(height: 16),
+            const SizedBox(height: 8),
             Wrap(
               spacing: 10,
               runSpacing: 10,
               children: [
                 FilledButton.icon(
-                  onPressed: ready ? () => unawaited(_control('run')) : null,
+                  onPressed: canRunLoaded
+                      ? () => unawaited(_control('run'))
+                      : null,
                   icon: const Icon(Icons.play_arrow),
-                  label: const Text('Run'),
+                  label: const UiText('Run'),
                 ),
                 OutlinedButton.icon(
                   onPressed: ready ? () => unawaited(_control('pause')) : null,
                   icon: const Icon(Icons.pause),
-                  label: const Text('Pause'),
+                  label: const UiText('Pause'),
                 ),
                 OutlinedButton.icon(
                   onPressed: ready ? () => unawaited(_control('reset')) : null,
                   icon: const Icon(Icons.restart_alt),
-                  label: const Text('Reset'),
+                  label: const UiText('Reset'),
                 ),
               ],
             ),
+            OutputLights(_snapshot),
             const SizedBox(height: 12),
-            Text(
-              'Run starts the backend CPU worker, pause stops it between '
-              'instruction slices and reset reloads the firmware. Status '
-              'chips above reflect the backend snapshot only.',
-              style: theme.textTheme.bodySmall?.copyWith(
-                color: theme.colorScheme.onSurfaceVariant,
-              ),
-            ),
           ],
         ),
       ),
@@ -465,12 +583,10 @@ class _StatusChip extends StatelessWidget {
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
       decoration: BoxDecoration(
         borderRadius: BorderRadius.circular(20),
-        color: theme.colorScheme.surfaceContainerHighest.withValues(
-          alpha: 0.4,
-        ),
+        color: theme.colorScheme.surfaceContainerHighest.withValues(alpha: 0.4),
         border: Border.all(color: theme.colorScheme.outlineVariant),
       ),
-      child: Text(
+      child: UiText(
         '$label: $value',
         style: theme.textTheme.labelMedium?.copyWith(
           fontWeight: FontWeight.w700,

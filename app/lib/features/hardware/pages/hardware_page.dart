@@ -1,3 +1,12 @@
+import 'package:flutter_application_embeddedsystems/app/language.dart';
+
+import 'bus_monitor.dart';
+
+import 'dart:io';
+
+import 'bench.dart';
+import 'baud_panel.dart';
+import 'board_scene.dart';
 
 import 'dart:async';
 import 'dart:convert';
@@ -20,16 +29,17 @@ class _HardwarePageState extends State<HardwarePage> {
   static const String _mappingAsset =
       'assets/hardware/mbed_lpc1768/board_mapping.json';
 
-  static const String _boardImage =
-      'assets/hardware/mbed_lpc1768/board_product_shot.png';
-
   Map<String, String> _dipMapping = const {};
 
   int? _selectedDipPin;
 
   final TextEditingController _uartText = TextEditingController();
 
-  final List<String> _uartLines = [];
+  final Map<int, List<String>> _serialLines = {};
+  int _serialPort = 1;
+  bool _serialPortInitialized = false;
+  List<String> get _uartLines =>
+      _serialLines.putIfAbsent(_serialPort, () => []);
 
   bool _busy = false;
 
@@ -40,6 +50,23 @@ class _HardwarePageState extends State<HardwarePage> {
     super.initState();
 
     unawaited(_loadMapping());
+  }
+
+  String? _serialExercise;
+  void _syncSerialPort() {
+    if (_serialPortInitialized && _serialExercise == _snapshot.exerciseId) {
+      return;
+    }
+    _serialExercise = _snapshot.exerciseId;
+    _serialPortInitialized = true;
+    final lab = _snapshot.raw['lab'] as Map?;
+    final bluetooth = (lab?['bluetoothPorts'] as Map?)?.values.whereType<int>();
+    final esp = (lab?['espPorts'] as Map?)?.values.whereType<int>();
+    _serialPort = switch (_snapshot.exerciseId) {
+      'uart0' => 0,
+      'bluetooth' || 'wifi' => 3,
+      _ => bluetooth?.firstOrNull ?? esp?.firstOrNull ?? 1,
+    };
   }
 
   Future<void> _loadMapping() async {
@@ -53,15 +80,15 @@ class _HardwarePageState extends State<HardwarePage> {
 
       setState(() {
         _dipMapping = decoded['dip_gpio_mapping'] is Map<String, dynamic>
-            ? (decoded['dip_gpio_mapping'] as Map<String, dynamic>)
-                .map((key, value) => MapEntry(key, value.toString()))
+            ? (decoded['dip_gpio_mapping'] as Map<String, dynamic>).map(
+                (key, value) => MapEntry(key, value.toString()),
+              )
             : const <String, String>{};
       });
     } catch (_) {}
   }
 
-  BackendController get _backend =>
-      AppDependenciesScope.of(context).backend;
+  BackendController get _backend => AppDependenciesScope.of(context).backend;
 
   BoardSnapshot get _snapshot => _backend.board;
 
@@ -94,6 +121,23 @@ class _HardwarePageState extends State<HardwarePage> {
     }
   }
 
+  Future<void> _boardQueue = Future<void>.value();
+
+  void _patchBoard(Map<String, dynamic> operation) {
+    final backend = _backend;
+    _boardQueue = _boardQueue.then((_) async {
+      if (!mounted || !backend.isReady) return;
+      try {
+        await backend.patchLab(operation);
+        if (mounted && _operationError != null) {
+          setState(() => _operationError = null);
+        }
+      } catch (error) {
+        if (mounted) setState(() => _operationError = error.toString());
+      }
+    });
+  }
+
   Future<void> _sendUart() async {
     final text = _uartText.text;
 
@@ -102,19 +146,17 @@ class _HardwarePageState extends State<HardwarePage> {
     }
 
     await _run(() async {
-      final result = await _backend.uartReceive(text);
+      final result = await _backend.uartReceive(text, port: _serialPort);
 
       final accepted = result['accepted'] is int
           ? result['accepted'] as int
           : 0;
-      final dropped = result['dropped'] is int
-          ? result['dropped'] as int
-          : 0;
+      final dropped = result['dropped'] is int ? result['dropped'] as int : 0;
 
       setState(() {
         _uartLines.add(
           '→MCU  $text${dropped == 0 ? '' : '  (FIFO full: sent '
-              '$accepted, dropped $dropped)'}',
+                    '$accepted, dropped $dropped)'}',
         );
         _uartText.clear();
       });
@@ -123,7 +165,7 @@ class _HardwarePageState extends State<HardwarePage> {
 
   Future<void> _drainUart() async {
     await _run(() async {
-      final result = await _backend.uartDrainTransmit();
+      final result = await _backend.uartDrainTransmit(port: _serialPort);
 
       final bytes = result['bytes'];
 
@@ -137,33 +179,361 @@ class _HardwarePageState extends State<HardwarePage> {
     });
   }
 
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+  String tab = 'Board';
+  String? fileMessage;
+  Directory get folder => Directory(
+    '${Platform.environment["LOCALAPPDATA"] ?? Directory.current.path}/LPC1768/Circuits',
+  );
+  Future<void> save() async {
+    final lab = _snapshot.raw['lab'] as Map;
+    final config = {
+      'version': 1,
+      'spiModes': (_snapshot.raw['buses'] as Map?)?['spiModes'] ?? {},
+      for (final k in ['parts', 'wires', 'switches', 'key', 'pot', 'controls'])
+        k: lab[k],
+      'inputs': _snapshot.raw['inputs'],
+      'generator': lab['tools']['generator'],
+      'esp': _snapshot.uart1?['espEnabled'] == true,
+    };
+    await folder.create(recursive: true);
+    final name =
+        'Circuit-${DateTime.now().toIso8601String().replaceAll(":", "-")}.json';
+    final f = File('${folder.path}/$name');
+    await f.writeAsString(
+      const JsonEncoder.withIndent('  ').convert(config),
+      flush: true,
+    );
+    if (mounted) setState(() => fileMessage = 'Saved $name');
+  }
 
-    return AnimatedBuilder(
-      animation: _backend,
-      builder: (context, _) {
-        return SingleChildScrollView(
-          padding: const EdgeInsets.all(28),
+  Future<void> load() async {
+    final files = await folder.exists()
+        ? await folder
+              .list(followLinks: false)
+              .where((f) => f is File && f.path.endsWith('.json'))
+              .toList()
+        : <FileSystemEntity>[];
+    files.sort((a, b) => b.path.compareTo(a.path));
+    if (!mounted) return;
+    final choice = await showDialog<FileSystemEntity>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const UiText('Load circuit'),
+        content: SizedBox(
+          width: 500,
+          height: 320,
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              _buildHeader(theme),
-              const SizedBox(height: 24),
-              _buildBoardImageCard(theme),
-              const SizedBox(height: 20),
-              _buildLedCard(theme),
-              const SizedBox(height: 20),
-              _buildDipCard(theme),
-              const SizedBox(height: 20),
-              _buildUartCard(theme),
-              const SizedBox(height: 20),
-              _buildSimulationCard(theme),
-              const SizedBox(height: 20),
-              _buildUnsupportedCard(theme),
+              SelectableText(textDirection: TextDirection.ltr, folder.path),
+              const UiText(
+                'Replaces the current wiring and inputs. Firmware stays loaded.',
+              ),
+              Expanded(
+                child: files.isEmpty
+                    ? const Center(child: UiText('No saved circuits'))
+                    : ListView(
+                        children: [
+                          for (final f in files)
+                            ListTile(
+                              leading: const Icon(Icons.memory),
+                              title: UiText(f.uri.pathSegments.last),
+                              onTap: () => Navigator.pop(ctx, f),
+                            ),
+                        ],
+                      ),
+              ),
             ],
           ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const UiText('Cancel'),
+          ),
+        ],
+      ),
+    );
+    if (choice == null) return;
+    final file = File(choice.path);
+    if (await file.length() > 65536)
+      throw const FormatException('Circuit too large.');
+    await _backend.patchLab({
+      'op': 'restore',
+      'config': jsonDecode(await file.readAsString()),
+    });
+    if (mounted)
+      setState(() {
+        fileMessage = 'Loaded ${choice.uri.pathSegments.last}';
+        _selectedDipPin = null;
+        tab = 'Board';
+      });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return AnimatedBuilder(
+      animation: _backend,
+      builder: (context, _) {
+        _syncSerialPort();
+        final lab = _snapshot.raw['lab'] as Map? ?? {};
+        final ready = _backend.isReady && !_busy && !_snapshot.isEmpty;
+        return Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              _toolbar(ready),
+              if (fileMessage != null) UiText(fileMessage!, maxLines: 1),
+              if (_operationError != null)
+                UiText(
+                  _operationError!,
+                  maxLines: 2,
+                  style: TextStyle(color: theme.colorScheme.error),
+                ),
+              Expanded(
+                child: tab == 'Board'
+                    ? _buildScene()
+                    : SingleChildScrollView(
+                        key: PageStorageKey(tab),
+                        padding: const EdgeInsets.only(top: 6, bottom: 12),
+                        child: switch (tab) {
+                          'Buses' => RepaintBoundary(
+                            key: const ValueKey('bus-monitor'),
+                            child: BusMonitor(
+                              _snapshot.raw['buses'] as Map? ?? {},
+                              (op) => _run(() async {
+                                await _backend.patchLab(op);
+                              }),
+                              ethernet: _snapshot.raw['ethernet'] as Map? ?? {},
+                              canPing: ready && _snapshot.status == 'running',
+                            ),
+                          ),
+                          'Instruments' => RepaintBoundary(
+                            key: const ValueKey('instruments'),
+                            child: Bench(
+                              lab,
+                              (op) => _run(() async {
+                                await _backend.patchLab(op);
+                              }),
+                              key: ValueKey(_activeInstrument),
+                              initialTool: _activeInstrument?.$1,
+                              initialPart: _activeInstrument?.$2,
+                            ),
+                          ),
+                          'GPIO' => Column(
+                            children: [
+                              _buildLedCard(theme),
+                              _buildDipCard(theme),
+                            ],
+                          ),
+                          'Serial' => _buildUartCard(theme),
+                          'Baud' => BaudPanel(_snapshot.uart1),
+                          _ => Column(
+                            children: [
+                              _buildHeader(theme),
+                              _buildSimulationCard(theme),
+                              ExpansionTile(
+                                title: const UiText('Model limits'),
+                                children: [_buildUnsupportedCard(theme)],
+                              ),
+                            ],
+                          ),
+                        },
+                      ),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
+  (String, String)? _activeInstrument;
+
+  Future<void> _connectInstrument() async {
+    const tools = {
+      'SCOPE': 'Scope',
+      'LA': 'Logic analyzer',
+      'DMM': 'Meter',
+      'GEN': 'Generator',
+      'SERVO': 'PWM & servo',
+    };
+    var kind = 'SCOPE';
+    var pin = '';
+    final choice = await showDialog<(String, String)>(
+      context: context,
+      builder: (context) => StatefulBuilder(
+        builder: (context, update) => AlertDialog(
+          title: const UiText('Connect lab instrument'),
+          content: SizedBox(
+            width: 360,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                DropdownButton<String>(
+                  isExpanded: true,
+                  value: kind,
+                  items: [
+                    for (final tool in tools.entries)
+                      DropdownMenuItem(
+                        value: tool.key,
+                        child: UiText(tool.value),
+                      ),
+                  ],
+                  onChanged: (value) => update(() => kind = value!),
+                ),
+                DropdownButton<String>(
+                  isExpanded: true,
+                  value: pin,
+                  items: [
+                    const DropdownMenuItem(
+                      value: '',
+                      child: UiText('Automatic pin selection'),
+                    ),
+                    for (final entry in _dipMapping.entries)
+                      DropdownMenuItem(
+                        value: 'P${entry.key}',
+                        child: Text(
+                          'P${entry.key} · ${entry.value}',
+                          textDirection: TextDirection.ltr,
+                        ),
+                      ),
+                    for (final led in _snapshot.leds)
+                      if (led.raw['gpio'] case final String gpio)
+                        DropdownMenuItem(
+                          value: gpio,
+                          child: Text(
+                            '${led.id} · $gpio',
+                            textDirection: TextDirection.ltr,
+                          ),
+                        ),
+                  ],
+                  onChanged: (value) => update(() => pin = value!),
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: const UiText('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(context, (kind, pin)),
+              child: const UiText('Connect and monitor'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (!mounted || choice == null) return;
+    await _run(() async {
+      final result = await _backend.patchLab({
+        'op': 'connectInstrument',
+        'kind': choice.$1,
+        if (choice.$2.isNotEmpty) 'pin': choice.$2,
+      });
+      if (!mounted) return;
+      setState(() {
+        _activeInstrument = (
+          tools[choice.$1]!,
+          result['connectedInstrument'] as String,
+        );
+        tab = 'Instruments';
+        fileMessage = null;
+      });
+    });
+  }
+
+  Widget _toolbar(bool ready) {
+    const tabs = [
+      'Board',
+      'Instruments',
+      'Buses',
+      'GPIO',
+      'Serial',
+      'Baud',
+      'Status',
+    ];
+    void select(String value) => setState(() {
+      tab = value;
+      fileMessage = null;
+    });
+    return LayoutBuilder(
+      builder: (context, bounds) {
+        final narrow =
+            bounds.maxWidth < 830 * MediaQuery.textScalerOf(context).scale(1);
+        return Wrap(
+          spacing: 6,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            if (narrow)
+              DropdownButton<String>(
+                value: tab,
+                items: [
+                  for (final name in tabs)
+                    DropdownMenuItem(value: name, child: UiText(name)),
+                ],
+                onChanged: (value) => select(value!),
+              )
+            else
+              for (final name in tabs)
+                ChoiceChip(
+                  showCheckmark: false,
+                  label: UiText(name),
+                  selected: tab == name,
+                  onSelected: (_) => select(name),
+                ),
+            if (tab == 'Board' || tab == 'Instruments')
+              FilledButton.tonalIcon(
+                onPressed: _backend.isReady && !_busy
+                    ? _connectInstrument
+                    : null,
+                icon: const Icon(Icons.cable),
+                label: const UiText('Connect lab instrument'),
+              ),
+            if (tab == 'Board') ...[
+              if (narrow)
+                IconButton(
+                  tooltip: tr(context, 'Save circuit'),
+                  onPressed: ready ? () => _run(save) : null,
+                  icon: const Icon(Icons.save_outlined),
+                )
+              else
+                TextButton(
+                  onPressed: ready ? () => _run(save) : null,
+                  child: const UiText('Save circuit'),
+                ),
+              if (narrow)
+                IconButton(
+                  tooltip: tr(context, 'Load circuit'),
+                  onPressed: ready ? () => _run(load) : null,
+                  icon: const Icon(Icons.folder_open),
+                )
+              else
+                TextButton(
+                  onPressed: ready ? () => _run(load) : null,
+                  child: const UiText('Load circuit'),
+                ),
+            ],
+            if (tab != 'Status') ...[
+              TextButton(
+                onPressed: ready
+                    ? () => _control(
+                        _snapshot.status == 'running' ? 'pause' : 'run',
+                      )
+                    : null,
+                child: UiText(_snapshot.status == 'running' ? 'Pause' : 'Run'),
+              ),
+              IconButton(
+                tooltip: tr(context, 'Reset'),
+                onPressed: ready ? () => _control('reset') : null,
+                icon: const Icon(Icons.restart_alt),
+              ),
+            ],
+          ],
         );
       },
     );
@@ -176,14 +546,14 @@ class _HardwarePageState extends State<HardwarePage> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text(
+        UiText(
           'Hardware',
           style: theme.textTheme.headlineMedium?.copyWith(
             fontWeight: FontWeight.w700,
           ),
         ),
         const SizedBox(height: 6),
-        Text(
+        UiText(
           '$name OM11043 — backend-driven visualization',
           style: theme.textTheme.bodyMedium?.copyWith(
             color: theme.colorScheme.onSurfaceVariant,
@@ -193,56 +563,54 @@ class _HardwarePageState extends State<HardwarePage> {
     );
   }
 
-  Widget _buildBoardImageCard(ThemeData theme) {
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(24),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                Icon(
-                  Icons.developer_board,
-                  color: theme.colorScheme.primary,
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Text(
-                    'mbed NXP LPC1768 (OM11043)',
-                    style: theme.textTheme.titleLarge?.copyWith(
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 16),
-            ClipRRect(
-              borderRadius: BorderRadius.circular(12),
-              child: AspectRatio(
-                aspectRatio: 720 / 405,
-                child: Image.asset(
-                  _boardImage,
-                  fit: BoxFit.contain,
-                  errorBuilder: (context, error, stackTrace) =>
-                      const SizedBox.shrink(),
-                ),
-              ),
-            ),
-            const SizedBox(height: 12),
-            Text(
-              'Product photograph (angled view). LED and pin overlays are '
-              'intentionally not drawn on this image: no calibrated '
-              'coordinates exist for this photograph, and guessed positions '
-              'would mislead. The verified DIP pinout is in the panel below.',
-              style: theme.textTheme.bodySmall?.copyWith(
-                color: theme.colorScheme.onSurfaceVariant,
-              ),
-            ),
-          ],
+  Widget _buildScene() {
+    final dip = _selectedDipPin;
+    final name = _dipMapping['$dip'];
+    final a = name?.substring(1).split('.');
+    final pin = a == null
+        ? null
+        : BoardSnapshot.pinState(
+            _snapshot.gpioPorts,
+            int.parse(a.first),
+            int.parse(a.last),
+          );
+    return Column(
+      children: [
+        Expanded(
+          child: BoardView(
+            _snapshot,
+            _dipMapping,
+            dip,
+            (n) => setState(() => _selectedDipPin = n),
+            _patchBoard,
+            key: ValueKey(_snapshot.exerciseId),
+            backend: _backend,
+          ),
         ),
-      ),
+        if (dip != null)
+          Wrap(
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              UiText(
+                'DIP $dip   ${name ?? "Unmapped"}   ${pin == null
+                    ? ""
+                    : pin.output
+                    ? "OUT"
+                    : "IN"}   ${pin?.value ?? ""}   ',
+              ),
+              if (pin != null && !pin.output)
+                for (final level in [0, 1, null])
+                  TextButton(
+                    onPressed: _busy || !_backend.isReady
+                        ? null
+                        : () => _run(() async {
+                            await _backend.drive(dip, level);
+                          }),
+                    child: UiText(level == null ? 'Release' : 'Drive $level'),
+                  ),
+            ],
+          ),
+      ],
     );
   }
 
@@ -255,7 +623,7 @@ class _HardwarePageState extends State<HardwarePage> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(
+            UiText(
               'Onboard LEDs (backend state)',
               style: theme.textTheme.titleMedium?.copyWith(
                 fontWeight: FontWeight.w600,
@@ -263,7 +631,7 @@ class _HardwarePageState extends State<HardwarePage> {
             ),
             const SizedBox(height: 16),
             if (leds.isEmpty)
-              Text(
+              UiText(
                 _backend.isReady
                     ? 'No LED state available in the backend snapshot.'
                     : 'Backend not connected — no LED state is shown.',
@@ -275,12 +643,10 @@ class _HardwarePageState extends State<HardwarePage> {
               Wrap(
                 spacing: 28,
                 runSpacing: 20,
-                children: [
-                  for (final led in leds) _LedIndicator(led: led),
-                ],
+                children: [for (final led in leds) _LedIndicator(led: led)],
               ),
             const SizedBox(height: 12),
-            Text(
+            UiText(
               'LED active polarity is not verified for this board, so the '
               'indicators show the simulated GPIO output level (0/1/unknown), '
               'not a confirmed physical illumination state.',
@@ -301,14 +667,14 @@ class _HardwarePageState extends State<HardwarePage> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(
+            UiText(
               'DIP pinout (verified mappings only)',
               style: theme.textTheme.titleMedium?.copyWith(
                 fontWeight: FontWeight.w600,
               ),
             ),
             const SizedBox(height: 4),
-            Text(
+            UiText(
               'DIP pins 1–4 and 31–40 are unverified in the hardware '
               'mapping; they are shown without GPIO names. Selecting a '
               'verified pin inspects its state — it does not change the '
@@ -354,29 +720,76 @@ class _HardwarePageState extends State<HardwarePage> {
   }
 
   Widget _buildUartCard(ThemeData theme) {
-    final uart1 = _snapshot.uart1;
-
+    final uart =
+        (_snapshot.raw['uarts'] as Map?)?['$_serialPort'] as Map? ??
+        (_serialPort == 1 ? _snapshot.uart1 : null);
+    final baud = uart?['baud'] as num?;
+    final lab = _snapshot.raw['lab'] as Map?;
+    final bluetooth =
+        (lab?['bluetoothPorts'] as Map?)?.containsValue(_serialPort) ?? false;
     return Card(
       child: Padding(
         padding: const EdgeInsets.all(22),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(
-              'UART1 serial bridge (ESP8266 assignment)',
-              style: theme.textTheme.titleMedium?.copyWith(
-                fontWeight: FontWeight.w600,
-              ),
+            Wrap(
+              spacing: 14,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                DropdownButton<int>(
+                  value: _serialPort,
+                  items: [
+                    for (final port in [0, 1, 2, 3])
+                      DropdownMenuItem(value: port, child: Text('UART$port')),
+                  ],
+                  onChanged: _busy
+                      ? null
+                      : (port) => setState(() => _serialPort = port!),
+                ),
+                if (uart?['powered'] == true && baud != null)
+                  Text(
+                    '${baud.toStringAsFixed(2)} baud',
+                    textDirection: TextDirection.ltr,
+                  ),
+                if (_serialPort == 3 &&
+                    !bluetooth &&
+                    uart?['espDevice'] == null)
+                  FilterChip(
+                    label: const UiText('Direct ESP8266 adapter'),
+                    selected: uart?['espEnabled'] == true,
+                    onSelected: _backend.isReady && !_busy
+                        ? (enabled) => unawaited(
+                            _run(() async {
+                              await _backend.connectEsp(enabled, port: 3);
+                            }),
+                          )
+                        : null,
+                  ),
+              ],
             ),
-            const SizedBox(height: 4),
-            Text(
-              'UART1 TX P0.15 (DIP 13) → ESP8266 RX · UART1 RX P0.16 '
-              '(DIP 14) ← ESP8266 TX · common ground. This is a byte-level '
-              'serial bridge only; no Wi-Fi, AT-command or network '
-              'simulation is implemented.',
-              style: theme.textTheme.bodySmall?.copyWith(
-                color: theme.colorScheme.onSurfaceVariant,
+            if (bluetooth) const UiText('Bluetooth'),
+            if (uart?['espEnabled'] == true) ...[
+              UiText(
+                uart?['espDevice'] == null
+                    ? 'ESP8266 · Virtual network'
+                    : "${uart?['espDevice']} · UART$_serialPort",
               ),
+              const UiText(
+                'LAB access point · echo.lab TCP port 7 · offline AT emulation',
+              ),
+              UiText(
+                "Wi-Fi ${uart?['joined'] == true ? 'LAB' : 'offline'}   TCP ${uart?['link'] == true ? 'connected' : 'closed'}",
+              ),
+            ],
+            Text(
+              const [
+                'TX P0.2 / RX P0.3',
+                'TX P0.15 (DIP 13) / RX P0.16 (DIP 14)',
+                'TX P0.10 / RX P0.11',
+                'TX P0.0 (DIP 9) / RX P0.1 (DIP 10)',
+              ][_serialPort],
+              textDirection: TextDirection.ltr,
             ),
             const SizedBox(height: 12),
             Wrap(
@@ -389,90 +802,81 @@ class _HardwarePageState extends State<HardwarePage> {
                 ),
                 _StateChip(
                   label: 'FIFO size',
-                  value: uart1 == null
+                  value: uart == null
                       ? 'unavailable'
-                      : '${uart1['fifoSize'] ?? '?'}',
+                      : '${uart['fifoSize'] ?? '?'}',
                 ),
                 _StateChip(
                   label: 'RX waiting',
-                  value: uart1 == null
+                  value: uart == null
                       ? 'unavailable'
-                      : '${uart1['rxCount'] ?? '?'}',
+                      : '${uart['rxCount'] ?? '?'}',
                 ),
                 _StateChip(
                   label: 'TX buffered',
-                  value: uart1 == null
+                  value: uart == null
                       ? 'unavailable'
-                      : '${uart1['txCount'] ?? '?'}',
+                      : '${uart['txCount'] ?? '?'}',
                 ),
               ],
             ),
             const SizedBox(height: 16),
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
+            TextField(
+              textDirection: TextDirection.ltr,
+              controller: _uartText,
+              enabled: _backend.isReady && !_busy,
+              decoration: InputDecoration(
+                labelText: tr(context, 'Serial data to the MCU RX FIFO'),
+                border: const OutlineInputBorder(),
+              ),
+              onSubmitted: (_) => unawaited(_sendUart()),
+            ),
+            Wrap(
+              spacing: 8,
               children: [
-                Expanded(
-                  child: TextField(
-                    controller: _uartText,
-                    enabled: _backend.isReady && !_busy,
-                    decoration: const InputDecoration(
-                      labelText: 'Serial data to the MCU RX FIFO',
-                      hintText: 'For example: AT',
-                      border: OutlineInputBorder(),
-                    ),
-                    onSubmitted: (_) => unawaited(_sendUart()),
-                  ),
+                FilledButton(
+                  onPressed: _backend.isReady && !_busy
+                      ? () => unawaited(_sendUart())
+                      : null,
+                  child: const UiText('Send'),
                 ),
-                const SizedBox(width: 12),
-                Padding(
-                  padding: const EdgeInsets.only(top: 6),
-                  child: FilledButton(
-                    onPressed: _backend.isReady && !_busy
-                        ? () => unawaited(_sendUart())
-                        : null,
-                    child: const Text('Send'),
-                  ),
-                ),
-                const SizedBox(width: 12),
-                Padding(
-                  padding: const EdgeInsets.only(top: 6),
-                  child: OutlinedButton(
-                    onPressed: _backend.isReady && !_busy
-                        ? () => unawaited(_drainUart())
-                        : null,
-                    child: const Text('Read firmware TX'),
-                  ),
+                OutlinedButton(
+                  onPressed: _backend.isReady && !_busy
+                      ? () => unawaited(_drainUart())
+                      : null,
+                  child: const UiText('Read firmware TX'),
                 ),
               ],
             ),
             const SizedBox(height: 16),
             Container(
               width: double.infinity,
-              constraints: const BoxConstraints(minHeight: 120),
+              constraints: const BoxConstraints(minHeight: 100, maxHeight: 230),
               padding: const EdgeInsets.all(14),
               decoration: BoxDecoration(
-                color: theme.colorScheme.surfaceContainerHighest
-                    .withValues(alpha: 0.4),
+                color: theme.colorScheme.surfaceContainerHighest.withValues(
+                  alpha: 0.4,
+                ),
                 borderRadius: BorderRadius.circular(10),
                 border: Border.all(color: theme.colorScheme.outlineVariant),
               ),
               child: _uartLines.isEmpty
-                  ? Text(
-                      'No UART1 traffic yet. Data sent here goes to the '
-                      'firmware RX FIFO; firmware output appears via the '
-                      'TX drain.',
+                  ? UiText(
+                      'No serial traffic yet.',
                       style: theme.textTheme.bodySmall?.copyWith(
                         color: theme.colorScheme.onSurfaceVariant,
                       ),
                     )
                   : ListView.builder(
                       shrinkWrap: true,
-                      physics: const NeverScrollableScrollPhysics(),
+                      primary: false,
+                      reverse: true,
                       itemCount: _uartLines.length,
                       itemBuilder: (context, index) => Padding(
                         padding: const EdgeInsets.symmetric(vertical: 2),
                         child: Text(
-                          _uartLines[index],
+                          textDirection: TextDirection.ltr,
+                          _uartLines[_uartLines.length - 1 - index],
                           style: theme.textTheme.bodySmall,
                         ),
                       ),
@@ -480,7 +884,7 @@ class _HardwarePageState extends State<HardwarePage> {
             ),
             if (_operationError != null) ...[
               const SizedBox(height: 12),
-              Text(
+              UiText(
                 'UART error: $_operationError',
                 style: theme.textTheme.bodySmall?.copyWith(
                   color: theme.colorScheme.error,
@@ -503,7 +907,7 @@ class _HardwarePageState extends State<HardwarePage> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(
+            UiText(
               'Simulation',
               style: theme.textTheme.titleMedium?.copyWith(
                 fontWeight: FontWeight.w600,
@@ -520,21 +924,21 @@ class _HardwarePageState extends State<HardwarePage> {
                       ? () => unawaited(_control('run'))
                       : null,
                   icon: const Icon(Icons.play_arrow),
-                  label: const Text('Run'),
+                  label: const UiText('Run'),
                 ),
                 OutlinedButton.icon(
                   onPressed: ready && !_busy
                       ? () => unawaited(_control('pause'))
                       : null,
                   icon: const Icon(Icons.pause),
-                  label: const Text('Pause'),
+                  label: const UiText('Pause'),
                 ),
                 OutlinedButton.icon(
                   onPressed: ready && !_busy
                       ? () => unawaited(_control('reset'))
                       : null,
                   icon: const Icon(Icons.restart_alt),
-                  label: const Text('Reset'),
+                  label: const UiText('Reset'),
                 ),
                 _StateChip(label: 'Status', value: board.status),
                 _StateChip(
@@ -550,9 +954,9 @@ class _HardwarePageState extends State<HardwarePage> {
               spacing: 18,
               runSpacing: 8,
               children: [
-                Text('PC: ${board.programCounter ?? 'unavailable'}'),
-                Text('Ticks: ${board.isEmpty ? 'unavailable' : board.ticks}'),
-                Text(
+                UiText('PC: ${board.programCounter ?? 'unavailable'}'),
+                UiText('Ticks: ${board.isEmpty ? 'unavailable' : board.ticks}'),
+                UiText(
                   'Elapsed: '
                   '${board.isEmpty ? 'unavailable' : board.elapsedSeconds.toStringAsFixed(3)} s',
                 ),
@@ -560,14 +964,11 @@ class _HardwarePageState extends State<HardwarePage> {
             ),
             if (board.diagnostics != null && board.diagnostics!.isNotEmpty) ...[
               const SizedBox(height: 12),
-              Text(
-                board.diagnostics!,
-                style: theme.textTheme.bodySmall,
-              ),
+              UiText(board.diagnostics!, style: theme.textTheme.bodySmall),
             ],
             if (board.error != null && board.error!.isNotEmpty) ...[
               const SizedBox(height: 8),
-              Text(
+              UiText(
                 'Runtime error: ${board.error}',
                 style: theme.textTheme.bodySmall?.copyWith(
                   color: theme.colorScheme.error,
@@ -576,7 +977,7 @@ class _HardwarePageState extends State<HardwarePage> {
             ],
             if (_operationError != null) ...[
               const SizedBox(height: 8),
-              Text(
+              UiText(
                 'Operation error: $_operationError',
                 style: theme.textTheme.bodySmall?.copyWith(
                   color: theme.colorScheme.error,
@@ -584,7 +985,7 @@ class _HardwarePageState extends State<HardwarePage> {
               ),
             ],
             const SizedBox(height: 12),
-            Text(
+            UiText(
               'Firmware is compiled or uploaded on the Simulator page; '
               'the backend is the source of truth for all state shown here.',
               style: theme.textTheme.bodySmall?.copyWith(
@@ -608,19 +1009,16 @@ class _HardwarePageState extends State<HardwarePage> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(
+            UiText(
               'Not implemented for OM11043',
               style: theme.textTheme.titleMedium?.copyWith(
                 fontWeight: FontWeight.w600,
               ),
             ),
             const SizedBox(height: 10),
-            Text(
-              'ADC input, PWM output, external circuit connection, Ethernet '
-              'network, Wi-Fi and Bluetooth simulation are not implemented '
-              'and are not shown as working hardware. The ALS trainer\'s '
-              'LCD, seven-segment display, jumpers, potentiometer and '
-              'switches do not exist on this board and are never displayed.',
+            UiText(
+              'Ethernet runs on an isolated virtual link. Wi-Fi and Bluetooth '
+              'exercises use the virtual UART interfaces.',
               style: theme.textTheme.bodySmall?.copyWith(
                 color: theme.colorScheme.onSurfaceVariant,
               ),
@@ -642,12 +1040,13 @@ class _LedIndicator extends StatelessWidget {
     final theme = Theme.of(context);
 
     final output = led.output;
+    final lit = led.on ?? (output == 1);
 
     final label = output == 1
         ? 'GPIO output: 1'
         : output == 0
-            ? 'GPIO output: 0'
-            : 'GPIO output: unknown';
+        ? 'GPIO output: 0'
+        : 'GPIO output: unknown';
 
     final id = led.id ?? 'LED';
 
@@ -658,7 +1057,7 @@ class _LedIndicator extends StatelessWidget {
           height: 52,
           decoration: BoxDecoration(
             shape: BoxShape.circle,
-            color: output == 1
+            color: lit
                 ? theme.colorScheme.primary
                 : theme.colorScheme.surfaceContainerHighest.withValues(
                     alpha: output == null ? 0.4 : 1,
@@ -666,7 +1065,7 @@ class _LedIndicator extends StatelessWidget {
             border: output == null
                 ? Border.all(color: theme.colorScheme.outlineVariant)
                 : null,
-            boxShadow: output == 1
+            boxShadow: lit
                 ? [
                     BoxShadow(
                       color: theme.colorScheme.primary.withValues(alpha: 0.35),
@@ -685,14 +1084,14 @@ class _LedIndicator extends StatelessWidget {
               : null,
         ),
         const SizedBox(height: 8),
-        Text(
+        UiText(
           '$id · ${led.gpio ?? '?'}',
           style: theme.textTheme.bodyMedium?.copyWith(
             fontWeight: FontWeight.w600,
           ),
         ),
         const SizedBox(height: 2),
-        Text(
+        UiText(
           label,
           style: theme.textTheme.bodySmall?.copyWith(
             color: output == null
@@ -732,8 +1131,7 @@ class _DipColumn extends StatelessWidget {
             padding: const EdgeInsets.symmetric(vertical: 2),
             child: InkWell(
               borderRadius: BorderRadius.circular(8),
-              onTap:
-                  mapping.containsKey('$pin') ? () => onSelect(pin) : null,
+              onTap: mapping.containsKey('$pin') ? () => onSelect(pin) : null,
               child: Container(
                 padding: const EdgeInsets.symmetric(
                   horizontal: 10,
@@ -744,9 +1142,10 @@ class _DipColumn extends StatelessWidget {
                   color: selectedPin == pin
                       ? theme.colorScheme.primary.withValues(alpha: 0.18)
                       : mapping.containsKey('$pin')
-                          ? theme.colorScheme.surfaceContainerHighest
-                              .withValues(alpha: 0.35)
-                          : Colors.transparent,
+                      ? theme.colorScheme.surfaceContainerHighest.withValues(
+                          alpha: 0.35,
+                        )
+                      : Colors.transparent,
                   border: Border.all(
                     color: selectedPin == pin
                         ? theme.colorScheme.primary
@@ -757,7 +1156,7 @@ class _DipColumn extends StatelessWidget {
                   children: [
                     SizedBox(
                       width: 26,
-                      child: Text(
+                      child: UiText(
                         '$pin',
                         style: theme.textTheme.labelMedium?.copyWith(
                           fontWeight: FontWeight.w700,
@@ -765,7 +1164,7 @@ class _DipColumn extends StatelessWidget {
                       ),
                     ),
                     Expanded(
-                      child: Text(
+                      child: UiText(
                         mapping['$pin'] ?? 'unverified',
                         style: theme.textTheme.labelMedium?.copyWith(
                           color: mapping.containsKey('$pin')
@@ -802,7 +1201,7 @@ class _PinTag extends StatelessWidget {
         borderRadius: BorderRadius.circular(6),
         color: theme.colorScheme.primary.withValues(alpha: 0.14),
       ),
-      child: Text(
+      child: UiText(
         label,
         style: theme.textTheme.labelSmall?.copyWith(
           color: theme.colorScheme.primary,
@@ -834,7 +1233,7 @@ class _PinDetails extends StatelessWidget {
     final theme = Theme.of(context);
 
     if (dipPin == null) {
-      return Text(
+      return UiText(
         'Select a verified DIP pin to inspect its state.',
         style: theme.textTheme.bodySmall?.copyWith(
           color: theme.colorScheme.onSurfaceVariant,
@@ -855,8 +1254,7 @@ class _PinDetails extends StatelessWidget {
       final pin = int.tryParse(name.substring(name.indexOf('.') + 1));
 
       if (port != null && pin != null) {
-        final state =
-            BoardSnapshot.pinState(snapshot.gpioPorts, port, pin);
+        final state = BoardSnapshot.pinState(snapshot.gpioPorts, port, pin);
 
         if (state != null) {
           direction = state.output ? 'output' : 'input';
@@ -870,31 +1268,29 @@ class _PinDetails extends StatelessWidget {
       width: double.infinity,
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
-        color: theme.colorScheme.surfaceContainerHighest.withValues(
-          alpha: 0.4,
-        ),
+        color: theme.colorScheme.surfaceContainerHighest.withValues(alpha: 0.4),
         borderRadius: BorderRadius.circular(10),
         border: Border.all(color: theme.colorScheme.outlineVariant),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(
+          UiText(
             'DIP pin $dipPin — $gpioName',
             style: theme.textTheme.titleSmall?.copyWith(
               fontWeight: FontWeight.w700,
             ),
           ),
           const SizedBox(height: 8),
-          Text('Direction: $direction'),
-          Text('Output latch: $latch'),
-          Text('Sampled pin value: $value'),
+          UiText('Direction: $direction'),
+          UiText('Output latch: $latch'),
+          UiText('Sampled pin value: $value'),
           const SizedBox(height: 6),
-          Text(
+          UiText(
             backendReady && direction == 'unavailable'
                 ? 'State unavailable in the current backend snapshot.'
                 : 'Inspection only: this panel reports backend state and the '
-                    'verified hardware mapping; it does not alter hardware.',
+                      'verified hardware mapping; it does not alter hardware.',
             style: theme.textTheme.bodySmall?.copyWith(
               color: theme.colorScheme.onSurfaceVariant,
             ),
@@ -920,12 +1316,10 @@ class _StateChip extends StatelessWidget {
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
       decoration: BoxDecoration(
         borderRadius: BorderRadius.circular(20),
-        color: theme.colorScheme.surfaceContainerHighest.withValues(
-          alpha: 0.4,
-        ),
+        color: theme.colorScheme.surfaceContainerHighest.withValues(alpha: 0.4),
         border: Border.all(color: theme.colorScheme.outlineVariant),
       ),
-      child: Text(
+      child: UiText(
         '$label: $value',
         style: theme.textTheme.labelMedium?.copyWith(
           fontWeight: FontWeight.w700,

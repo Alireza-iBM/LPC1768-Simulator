@@ -55,9 +55,15 @@ class SysTick:
         if offset == 0:
             old = self.ctrl
             self.ctrl = ((old & ~mask) | value) & 7
+            if self.calib & (1 << 31):
+                self.ctrl |= 4
         elif offset == 4:
             self.load = ((self.load & ~mask) | value) & 0xFFFFFF
         elif offset == 8:
             self.value = 0
             self.countflag = False
-        # CALIB is read-only (ARM Cortex-M3 user guide table 674).
+        elif offset == 12:
+            # The LPC1768-specific STCALIB is writable (UM10360 tables 439/443).
+            self.calib = ((self.calib & ~mask) | value) & 0xC0FFFFFF
+            if self.calib & (1 << 31):
+                self.ctrl |= 4

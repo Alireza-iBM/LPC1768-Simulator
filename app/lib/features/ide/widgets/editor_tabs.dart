@@ -1,4 +1,3 @@
-
 import 'package:flutter/material.dart';
 
 import '../models/editor_tab_model.dart';
@@ -28,41 +27,27 @@ class EditorTabs extends StatelessWidget {
     return Container(
       height: 42,
       decoration: BoxDecoration(
-        color: theme.colorScheme.surfaceContainerHighest
-            .withValues(alpha: 0.35),
-        border: Border(
-          bottom: BorderSide(
-            color: theme.dividerColor,
-          ),
+        color: theme.colorScheme.surfaceContainerHighest.withValues(
+          alpha: 0.35,
         ),
+        border: Border(bottom: BorderSide(color: theme.dividerColor)),
       ),
       child: ListView.separated(
         scrollDirection: Axis.horizontal,
         itemCount: tabs.length,
-        separatorBuilder: (_, __) => VerticalDivider(
-          width: 1,
-          thickness: 1,
-          color: theme.dividerColor,
-        ),
+        separatorBuilder: (_, __) =>
+            VerticalDivider(width: 1, thickness: 1, color: theme.dividerColor),
         itemBuilder: (context, index) {
           final tab = tabs[index];
           final isActive = tab.id == activeTabId;
 
           return Material(
-            color: isActive
-                ? theme.colorScheme.surface
-                : Colors.transparent,
+            color: isActive ? theme.colorScheme.surface : Colors.transparent,
             child: InkWell(
               onTap: () => onTabSelected(tab.id),
               child: Container(
-                constraints: const BoxConstraints(
-                  minWidth: 110,
-                  maxWidth: 190,
-                ),
-                padding: const EdgeInsets.only(
-                  left: 12,
-                  right: 7,
-                ),
+                constraints: const BoxConstraints(minWidth: 110, maxWidth: 190),
+                padding: const EdgeInsets.only(left: 12, right: 7),
                 decoration: BoxDecoration(
                   border: Border(
                     top: BorderSide(
@@ -86,6 +71,7 @@ class EditorTabs extends StatelessWidget {
                     const SizedBox(width: 7),
                     Flexible(
                       child: Text(
+                        textDirection: TextDirection.ltr,
                         tab.name,
                         overflow: TextOverflow.ellipsis,
                         style: theme.textTheme.bodySmall?.copyWith(
@@ -139,13 +125,11 @@ class EditorTabs extends StatelessWidget {
       return Icons.code;
     }
 
-    if (lowerName.endsWith('.s') ||
-        lowerName.endsWith('.asm')) {
+    if (lowerName.endsWith('.s') || lowerName.endsWith('.asm')) {
       return Icons.memory_outlined;
     }
 
-    if (lowerName.endsWith('.md') ||
-        lowerName.endsWith('.txt')) {
+    if (lowerName.endsWith('.md') || lowerName.endsWith('.txt')) {
       return Icons.article_outlined;
     }
 

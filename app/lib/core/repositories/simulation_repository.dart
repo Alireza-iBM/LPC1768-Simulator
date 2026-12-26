@@ -1,4 +1,3 @@
-
 import 'dart:io';
 
 import '../backend/backend_api.dart';
@@ -21,99 +20,6 @@ abstract class SimulationRepository {
 
   Future<SimulationModel> stopSimulation(String simulationId);
 }
-
-class MockSimulationRepository implements SimulationRepository {
-  final Map<String, SimulationModel> _simulations = {};
-
-  @override
-  Future<SimulationModel> startSimulation({
-    required String projectId,
-    required String microcontroller,
-  }) async {
-    final now = DateTime.now();
-
-    final simulation = SimulationModel(
-      id: 'simulation-${now.microsecondsSinceEpoch}',
-      projectId: projectId,
-      microcontroller: microcontroller,
-      status: SimulationStatus.running,
-      registers: const {
-        'R0': '0x00000000',
-        'R1': '0x00000000',
-        'R2': '0x00000000',
-        'R3': '0x00000000',
-        'PC': '0x00000000',
-        'SP': '0x10000000',
-      },
-      programCounter: 0,
-      cycleCount: 0,
-      startedAt: now,
-      lastUpdatedAt: now,
-    );
-
-    _simulations[simulation.id] = simulation;
-
-    return simulation;
-  }
-
-  @override
-  Future<SimulationModel?> getSimulation(String simulationId) async {
-    return _simulations[simulationId];
-  }
-
-  @override
-  Future<SimulationModel> pauseSimulation(String simulationId) async {
-    final simulation = _getExistingSimulation(simulationId);
-
-    final updatedSimulation = simulation.copyWith(
-      status: SimulationStatus.paused,
-      lastUpdatedAt: DateTime.now(),
-    );
-
-    _simulations[simulationId] = updatedSimulation;
-
-    return updatedSimulation;
-  }
-
-  @override
-  Future<SimulationModel> resumeSimulation(String simulationId) async {
-    final simulation = _getExistingSimulation(simulationId);
-
-    final updatedSimulation = simulation.copyWith(
-      status: SimulationStatus.running,
-      lastUpdatedAt: DateTime.now(),
-    );
-
-    _simulations[simulationId] = updatedSimulation;
-
-    return updatedSimulation;
-  }
-
-  @override
-  Future<SimulationModel> stopSimulation(String simulationId) async {
-    final simulation = _getExistingSimulation(simulationId);
-
-    final updatedSimulation = simulation.copyWith(
-      status: SimulationStatus.stopped,
-      lastUpdatedAt: DateTime.now(),
-    );
-
-    _simulations[simulationId] = updatedSimulation;
-
-    return updatedSimulation;
-  }
-
-  SimulationModel _getExistingSimulation(String simulationId) {
-    final simulation = _simulations[simulationId];
-
-    if (simulation == null) {
-      throw Exception('Simulation not found');
-    }
-
-    return simulation;
-  }
-}
-
 
 class LiveSimulationRepository implements SimulationRepository {
   LiveSimulationRepository(this._backend);
@@ -141,7 +47,9 @@ class LiveSimulationRepository implements SimulationRepository {
         if (snapshot.programCounter != null) 'PC': snapshot.programCounter!,
         'TICKS': '${snapshot.ticks}',
       },
-      programCounter: 0,
+      programCounter: int.parse(
+        snapshot.programCounter ?? (throw StateError('PC unavailable')),
+      ),
       cycleCount: snapshot.ticks.toInt(),
       startedAt: startedAt,
       lastUpdatedAt: startedAt,
@@ -211,8 +119,9 @@ class LiveBuildRepository implements BuildRepository {
       final build = BuildResultModel(
         id: 'build-${startedAt.microsecondsSinceEpoch}',
         status: BuildStatus.success,
-        message:
-            diagnostics.isEmpty ? 'Compiled and loaded firmware.' : diagnostics,
+        message: diagnostics.isEmpty
+            ? 'Compiled and loaded firmware.'
+            : diagnostics,
         errors: const [],
         warnings: const [],
         startedAt: startedAt,

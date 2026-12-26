@@ -1,4 +1,3 @@
-
 class EditorTabModel {
   final String id;
   final String name;

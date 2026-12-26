@@ -58,3 +58,12 @@ Listings/
 # Local configuration and credentials
 secrets/
 credentials/
+
+# Local captures and machine-specific state
+/LocalLow/
+/app/*.png
+*.a
+*.bin
+*.hex
+!backend/examples/**/*.hex
+!backend/toolchain/**/*.a

@@ -97,7 +97,8 @@ def test_pause_clock_and_wiring_on_step_and_reset():
 
 
 def test_step_error_is_preserved(runtime):
-    # UDF triggers an unsupported CPU exception.
+    # No valid HardFault vector is available to handle the undefined instruction.
+    runtime.machine.uc.mem_write(12, bytes(4))
     runtime.machine.uc.mem_write(8, bytes.fromhex('00de'))
     with pytest.raises(ValueError):
         runtime.debug({'action': 'step'})
@@ -132,6 +133,8 @@ def test_breakpoint_added_after_loop_warmup(fast, base):
             rt.debug({'action': 'clear-breakpoints'})
             rt.control('run')
             rt._run_slice()
+            assert rt.status == 'running'
+            rt.control('pause')
     finally:
         rt.close()
 

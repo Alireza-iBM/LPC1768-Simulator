@@ -1,113 +1,30 @@
 import 'package:flutter/material.dart';
 
 enum AppPalette {
-  midnight,
-  neonPink,
-  electricBlue,
-  golden,
-  cyberPurple,
-  matrix,
-  ember,
-}
+  midnight('Midnight', 0xFF315EA8, 0xFF8DAFE6, Icons.nightlight_round),
+  neonPink('Neon Pink', 0xFF963F67, 0xFFD093AD, Icons.favorite_rounded),
+  electricBlue('Electric Blue', 0xFF226685, 0xFF82B7D0, Icons.bolt_rounded),
+  golden('Golden', 0xFF795B23, 0xFFC9AE70, Icons.auto_awesome_rounded),
+  cyberPurple('Cyber Purple', 0xFF674995, 0xFFB79BD6, Icons.blur_on_rounded),
+  matrix('Matrix', 0xFF38654C, 0xFF93C1A5, Icons.terminal_rounded),
+  ember('Ember', 0xFF974B37, 0xFFDBA08A, Icons.local_fire_department_rounded),
+  sage('Sage', 0xFF506449, 0xFFA8BA98, Icons.eco_outlined),
+  slate('Slate', 0xFF4E6178, 0xFFA4B5CB, Icons.layers_outlined),
+  pureWhite('Pure White', 0xFF242424, 0xFF242424, Icons.light_mode_outlined),
+  pureBlack('Pure Black', 0xFFDADADA, 0xFFDADADA, Icons.dark_mode_outlined);
 
-extension AppPaletteExtension on AppPalette {
-  String get name {
-    switch (this) {
-      case AppPalette.midnight:
-        return 'Midnight';
+  const AppPalette(this.label, this.lightAccent, this.darkAccent, this.icon);
 
-      case AppPalette.neonPink:
-        return 'Neon Pink';
+  final String label;
+  final int lightAccent;
+  final int darkAccent;
+  final IconData icon;
 
-      case AppPalette.electricBlue:
-        return 'Electric Blue';
+  Brightness? get fixedBrightness => switch (this) {
+    pureWhite => Brightness.light,
+    pureBlack => Brightness.dark,
+    _ => null,
+  };
 
-      case AppPalette.golden:
-        return 'Golden';
-
-      case AppPalette.cyberPurple:
-        return 'Cyber Purple';
-
-      case AppPalette.matrix:
-        return 'Matrix';
-
-      case AppPalette.ember:
-        return 'Ember';
-    }
-  }
-
-  String get description {
-    switch (this) {
-      case AppPalette.midnight:
-        return 'Deep blue simulator theme';
-
-      case AppPalette.neonPink:
-        return 'Neon pink cyber interface';
-
-      case AppPalette.electricBlue:
-        return 'Electric blue futuristic interface';
-
-      case AppPalette.golden:
-        return 'Dark gold premium interface';
-
-      case AppPalette.cyberPurple:
-        return 'Purple cyber-tech interface';
-
-      case AppPalette.matrix:
-        return 'Green terminal-inspired interface';
-
-      case AppPalette.ember:
-        return 'Dark orange ember interface';
-    }
-  }
-
-  Color get primaryColor {
-    switch (this) {
-      case AppPalette.midnight:
-        return const Color(0xFF4F8CFF);
-
-      case AppPalette.neonPink:
-        return const Color(0xFFFF2D95);
-
-      case AppPalette.electricBlue:
-        return const Color(0xFF00BFFF);
-
-      case AppPalette.golden:
-        return const Color(0xFFFFC107);
-
-      case AppPalette.cyberPurple:
-        return const Color(0xFF9B5CFF);
-
-      case AppPalette.matrix:
-        return const Color(0xFF00E676);
-
-      case AppPalette.ember:
-        return const Color(0xFFFF7043);
-    }
-  }
-
-  IconData get icon {
-    switch (this) {
-      case AppPalette.midnight:
-        return Icons.nightlight_round;
-
-      case AppPalette.neonPink:
-        return Icons.favorite_rounded;
-
-      case AppPalette.electricBlue:
-        return Icons.bolt_rounded;
-
-      case AppPalette.golden:
-        return Icons.auto_awesome_rounded;
-
-      case AppPalette.cyberPurple:
-        return Icons.blur_on_rounded;
-
-      case AppPalette.matrix:
-        return Icons.terminal_rounded;
-
-      case AppPalette.ember:
-        return Icons.local_fire_department_rounded;
-    }
-  }
+  Color accent(bool dark) => Color(dark ? darkAccent : lightAccent);
 }

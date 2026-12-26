@@ -1,7 +1,19 @@
+import 'dart:io';
+
+import 'package:flutter_application_embeddedsystems/app/language.dart';
+import 'package:file_picker/file_picker.dart';
+
+import '../../../core/repositories/project_repository.dart';
 
 import 'package:flutter/material.dart';
+import 'package:font_awesome_flutter/font_awesome_flutter.dart';
 
 import '../../../app/app_palette.dart';
+import '../../../app/community_notice.dart';
+import '../../../app/lpc_help.dart';
+import '../../../app/team_members.dart';
+import '../../../app/user_settings.dart';
+import '../../../core/backend/backend_controller.dart';
 import '../../../app/app_dependencies.dart';
 import '../../../core/models/project_model.dart';
 
@@ -15,17 +27,29 @@ import '../../projects/widgets/new_project_dialog.dart';
 
 class DashboardPage extends StatefulWidget {
   final VoidCallback onThemeToggle;
+  final TextEditingController simulatorSource;
   final bool isDarkMode;
 
   final AppPalette selectedPalette;
   final ValueChanged<AppPalette> onPaletteSelected;
+  final double fontScale;
+  final ValueChanged<double> onFontScale, onFontScaleSaved;
+
+  final bool initialCollapsed;
+  final ValueChanged<bool>? onCollapse;
 
   const DashboardPage({
+    this.initialCollapsed = false,
+    this.onCollapse,
     super.key,
     required this.onThemeToggle,
+    required this.simulatorSource,
     required this.isDarkMode,
     required this.selectedPalette,
     required this.onPaletteSelected,
+    required this.fontScale,
+    required this.onFontScale,
+    required this.onFontScaleSaved,
   });
 
   @override
@@ -33,15 +57,36 @@ class DashboardPage extends StatefulWidget {
 }
 
 class _DashboardPageState extends State<DashboardPage> {
-  int _selectedIndex = 0;
-  bool _isNavigationCollapsed = false;
+  int _selectedIndex =
+      const {'1', 'eight'}.contains(Platform.environment['LPC_RUN_P129'])
+      ? 5
+      : 0;
+  late bool _isNavigationCollapsed = widget.initialCollapsed;
   ProjectModel? _selectedProject;
 
   void _selectPage(int index) {
     setState(() => _selectedIndex = index);
   }
 
+  Future<void> _openExisting() async {
+    final repo = AppDependenciesScope.of(context).projectRepository;
+    try {
+      final path = await FilePicker.platform.getDirectoryPath(
+        dialogTitle: tr(context, 'Open Existing Project'),
+      );
+      if (path == null || !mounted) return;
+      final project = await openExistingProject(repo, path);
+      if (mounted) _openProject(project);
+    } catch (error) {
+      if (mounted)
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: UiText('Could not open project: $error')),
+        );
+    }
+  }
+
   void _openProject(ProjectModel project) {
+    LanguageScope.of(context).remember(project);
     setState(() {
       _selectedProject = project;
       _selectedIndex = 1;
@@ -49,14 +94,12 @@ class _DashboardPageState extends State<DashboardPage> {
   }
 
   Future<void> _createNewProject() async {
-    final repository =
-        AppDependenciesScope.of(context).projectRepository;
+    final repository = AppDependenciesScope.of(context).projectRepository;
 
     final project = await showDialog<ProjectModel>(
       context: context,
       barrierDismissible: false,
-      builder: (dialogContext) =>
-          NewProjectDialog(repository: repository),
+      builder: (dialogContext) => NewProjectDialog(repository: repository),
     );
 
     if (!mounted || project == null) return;
@@ -66,6 +109,7 @@ class _DashboardPageState extends State<DashboardPage> {
   void _toggleNavigation() {
     setState(() {
       _isNavigationCollapsed = !_isNavigationCollapsed;
+      widget.onCollapse?.call(_isNavigationCollapsed);
     });
   }
 
@@ -75,16 +119,47 @@ class _DashboardPageState extends State<DashboardPage> {
         return _DashboardContent(
           onProjectSelected: _openProject,
           onCreateProject: _createNewProject,
+          onExisting: _openExisting,
           onOpenWorkspace: () => _selectPage(1),
         );
       case 1:
-        return IdeWorkspacePage(project: _selectedProject);
-      case 2:
-        return const SimulatorPage();
+        return _selectedProject == null
+            ? Center(
+                child: Wrap(
+                  spacing: 12,
+                  children: [
+                    OutlinedButton.icon(
+                      onPressed: _openExisting,
+                      icon: const Icon(Icons.folder_open),
+                      label: const UiText('Open Existing Project'),
+                    ),
+                    FilledButton(
+                      onPressed: _createNewProject,
+                      child: const UiText('Create project'),
+                    ),
+                  ],
+                ),
+              )
+            : IdeWorkspacePage(
+                key: ValueKey(_selectedProject!.path),
+                project: _selectedProject,
+                onOpenFolder: _openExisting,
+              );
       case 3:
-        return const CpuPage();
-      case 4:
-        return const MemoryPage();
+        return const DefaultTabController(
+          length: 2,
+          child: Column(
+            children: [
+              TabBar(
+                tabs: [
+                  Tab(child: UiText('CPU')),
+                  Tab(child: UiText('Memory')),
+                ],
+              ),
+              Expanded(child: TabBarView(children: [CpuPage(), MemoryPage()])),
+            ],
+          ),
+        );
       case 5:
         return const HardwarePage();
       case 6:
@@ -95,6 +170,9 @@ class _DashboardPageState extends State<DashboardPage> {
           selectedPalette: widget.selectedPalette,
           onThemeToggle: widget.onThemeToggle,
           onPaletteSelected: widget.onPaletteSelected,
+          fontScale: widget.fontScale,
+          onFontScale: widget.onFontScale,
+          onFontScaleSaved: widget.onFontScaleSaved,
         );
       case 8:
         return const _AboutPage();
@@ -102,6 +180,7 @@ class _DashboardPageState extends State<DashboardPage> {
         return _DashboardContent(
           onProjectSelected: _openProject,
           onCreateProject: _createNewProject,
+          onExisting: _openExisting,
           onOpenWorkspace: () => _selectPage(1),
         );
     }
@@ -109,27 +188,87 @@ class _DashboardPageState extends State<DashboardPage> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      body: Row(
-        children: [
-          _NavigationRail(
-            selectedIndex: _selectedIndex,
-            onPageSelected: _selectPage,
-            isCollapsed: _isNavigationCollapsed,
-            onToggleCollapse: _toggleNavigation,
+    return LayoutBuilder(
+      builder: (context, bounds) {
+        final drawer = bounds.maxWidth < 680;
+        Widget rail({
+          required bool collapsed,
+          required ValueChanged<int> select,
+        }) => _NavigationRail(
+          selectedIndex: _selectedIndex,
+          onPageSelected: select,
+          isCollapsed: collapsed,
+          onToggleCollapse: drawer ? null : _toggleNavigation,
+        );
+        return Scaffold(
+          appBar: drawer
+              ? AppBar(
+                  toolbarHeight: 44,
+                  title: UiText(
+                    _destinations
+                        .firstWhere((item) => item.$1 == _selectedIndex)
+                        .$3,
+                  ),
+                )
+              : null,
+          drawer: drawer
+              ? Drawer(
+                  width: 230,
+                  child: Builder(
+                    builder: (context) => rail(
+                      collapsed: false,
+                      select: (index) {
+                        Navigator.of(context).pop();
+                        _selectPage(index);
+                      },
+                    ),
+                  ),
+                )
+              : null,
+          body: Row(
+            children: [
+              if (!drawer)
+                rail(
+                  collapsed: _isNavigationCollapsed || bounds.maxWidth < 980,
+                  select: _selectPage,
+                ),
+              Expanded(
+                key: const ValueKey('active-page'),
+                child: IndexedStack(
+                  index: _selectedIndex == 2 ? 0 : 1,
+                  children: [
+                    SimulatorPage(sourceController: widget.simulatorSource),
+                    if (_selectedIndex == 2)
+                      const SizedBox.shrink()
+                    else
+                      _buildCurrentPage(),
+                  ],
+                ),
+              ),
+            ],
           ),
-          Expanded(child: _buildCurrentPage()),
-        ],
-      ),
+        );
+      },
     );
   }
 }
+
+const _destinations = [
+  (0, Icons.dashboard_rounded, 'Dashboard'),
+  (1, Icons.code_rounded, 'IDE Workspace'),
+  (5, Icons.developer_board_rounded, 'Hardware'),
+  (2, Icons.play_circle_outline_rounded, 'Simulator'),
+  (3, Icons.memory_rounded, 'CPU & Memory'),
+  (6, Icons.terminal_rounded, 'Logs'),
+  (7, Icons.settings_rounded, 'Settings'),
+  (8, Icons.info_outline_rounded, 'About'),
+];
 
 class _NavigationRail extends StatelessWidget {
   final int selectedIndex;
   final ValueChanged<int> onPageSelected;
   final bool isCollapsed;
-  final VoidCallback onToggleCollapse;
+  final VoidCallback? onToggleCollapse;
 
   const _NavigationRail({
     required this.selectedIndex,
@@ -151,11 +290,7 @@ class _NavigationRail extends StatelessWidget {
       width: width,
       decoration: BoxDecoration(
         color: theme.scaffoldBackgroundColor,
-        border: Border(
-          right: BorderSide(
-            color: theme.dividerColor,
-          ),
-        ),
+        border: Border(right: BorderSide(color: theme.dividerColor)),
       ),
       child: Column(
         children: [
@@ -172,14 +307,10 @@ class _NavigationRail extends StatelessWidget {
                       width: 42,
                       height: 42,
                       decoration: BoxDecoration(
-                        color: colorScheme.primary.withValues(
-                          alpha: 0.12,
-                        ),
+                        color: colorScheme.primary.withValues(alpha: 0.12),
                         borderRadius: BorderRadius.circular(13),
                         border: Border.all(
-                          color: colorScheme.primary.withValues(
-                            alpha: 0.25,
-                          ),
+                          color: colorScheme.primary.withValues(alpha: 0.25),
                         ),
                       ),
                       child: Icon(
@@ -195,14 +326,10 @@ class _NavigationRail extends StatelessWidget {
                         width: 40,
                         height: 40,
                         decoration: BoxDecoration(
-                          color: colorScheme.primary.withValues(
-                            alpha: 0.12,
-                          ),
+                          color: colorScheme.primary.withValues(alpha: 0.12),
                           borderRadius: BorderRadius.circular(12),
                           border: Border.all(
-                            color: colorScheme.primary.withValues(
-                              alpha: 0.25,
-                            ),
+                            color: colorScheme.primary.withValues(alpha: 0.25),
                           ),
                         ),
                         child: Icon(
@@ -216,12 +343,12 @@ class _NavigationRail extends StatelessWidget {
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            Text(
+                            UiText(
                               'LPC1768',
                               style: theme.textTheme.titleMedium,
                             ),
                             const SizedBox(height: 2),
-                            Text(
+                            UiText(
                               'Simulator',
                               style: theme.textTheme.bodyMedium,
                             ),
@@ -232,117 +359,63 @@ class _NavigationRail extends StatelessWidget {
                   ),
           ),
 
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 12),
-            child: Tooltip(
-              message: isCollapsed
-                  ? 'Expand Navigation'
-                  : 'Collapse Navigation',
-              child: Material(
-                color: Colors.transparent,
-                child: InkWell(
-                  borderRadius: BorderRadius.circular(12),
-                  onTap: onToggleCollapse,
-                  child: SizedBox(
-                    height: 38,
-                    child: Row(
-                      mainAxisAlignment: isCollapsed
-                          ? MainAxisAlignment.center
-                          : MainAxisAlignment.start,
-                      children: [
-                        const SizedBox(width: 8),
-                        Icon(
-                          isCollapsed
-                              ? Icons.keyboard_double_arrow_right_rounded
-                              : Icons.keyboard_double_arrow_left_rounded,
-                          size: 19,
-                          color: colorScheme.primary,
-                        ),
-                        if (!isCollapsed) ...[
-                          const SizedBox(width: 10),
-                          Text(
-                            'Collapse',
-                            style: theme.textTheme.bodyMedium,
+          if (onToggleCollapse != null)
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 12),
+              child: Tooltip(
+                message: tr(
+                  context,
+                  isCollapsed ? 'Expand Navigation' : 'Collapse Navigation',
+                ),
+                child: Material(
+                  color: Colors.transparent,
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(12),
+                    onTap: onToggleCollapse,
+                    child: SizedBox(
+                      height: 38,
+                      child: Row(
+                        mainAxisAlignment: isCollapsed
+                            ? MainAxisAlignment.center
+                            : MainAxisAlignment.start,
+                        children: [
+                          const SizedBox(width: 8),
+                          Icon(
+                            isCollapsed
+                                ? Icons.keyboard_double_arrow_right_rounded
+                                : Icons.keyboard_double_arrow_left_rounded,
+                            size: 19,
+                            color: colorScheme.primary,
                           ),
+                          if (!isCollapsed) ...[
+                            const SizedBox(width: 10),
+                            UiText(
+                              'Collapse',
+                              style: theme.textTheme.bodyMedium,
+                            ),
+                          ],
                         ],
-                      ],
+                      ),
                     ),
                   ),
                 ),
               ),
             ),
-          ),
 
           const SizedBox(height: 8),
 
           Expanded(
-            child: Column(
+            child: ListView(
+              padding: const EdgeInsets.only(bottom: 10),
               children: [
-                _NavItem(
-                  icon: Icons.dashboard_rounded,
-                  label: 'Dashboard',
-                  selected: selectedIndex == 0,
-                  collapsed: isCollapsed,
-                  onTap: () => onPageSelected(0),
-                ),
-                _NavItem(
-                  icon: Icons.code_rounded,
-                  label: 'IDE Workspace',
-                  selected: selectedIndex == 1,
-                  collapsed: isCollapsed,
-                  onTap: () => onPageSelected(1),
-                ),
-                _NavItem(
-                  icon: Icons.play_circle_outline_rounded,
-                  label: 'Simulator',
-                  selected: selectedIndex == 2,
-                  collapsed: isCollapsed,
-                  onTap: () => onPageSelected(2),
-                ),
-                _NavItem(
-                  icon: Icons.memory_rounded,
-                  label: 'CPU',
-                  selected: selectedIndex == 3,
-                  collapsed: isCollapsed,
-                  onTap: () => onPageSelected(3),
-                ),
-                _NavItem(
-                  icon: Icons.storage_rounded,
-                  label: 'Memory',
-                  selected: selectedIndex == 4,
-                  collapsed: isCollapsed,
-                  onTap: () => onPageSelected(4),
-                ),
-                _NavItem(
-                  icon: Icons.developer_board_rounded,
-                  label: 'Hardware',
-                  selected: selectedIndex == 5,
-                  collapsed: isCollapsed,
-                  onTap: () => onPageSelected(5),
-                ),
-                _NavItem(
-                  icon: Icons.terminal_rounded,
-                  label: 'Logs',
-                  selected: selectedIndex == 6,
-                  collapsed: isCollapsed,
-                  onTap: () => onPageSelected(6),
-                ),
-                const Spacer(),
-                _NavItem(
-                  icon: Icons.settings_rounded,
-                  label: 'Settings',
-                  selected: selectedIndex == 7,
-                  collapsed: isCollapsed,
-                  onTap: () => onPageSelected(7),
-                ),
-                _NavItem(
-                  icon: Icons.info_outline_rounded,
-                  label: 'About',
-                  selected: selectedIndex == 8,
-                  collapsed: isCollapsed,
-                  onTap: () => onPageSelected(8),
-                ),
-                const SizedBox(height: 10),
+                for (final (index, icon, label) in _destinations)
+                  _NavItem(
+                    icon: icon,
+                    label: label,
+                    selected: selectedIndex == index,
+                    collapsed: isCollapsed,
+                    onTap: () => onPageSelected(index),
+                  ),
               ],
             ),
           ),
@@ -377,11 +450,7 @@ class _NavItem extends StatelessWidget {
         : theme.textTheme.bodyMedium?.color;
 
     Widget item = Padding(
-      padding: const EdgeInsets.only(
-        left: 12,
-        right: 12,
-        bottom: 4,
-      ),
+      padding: const EdgeInsets.only(left: 12, right: 12, bottom: 4),
       child: Material(
         color: selected
             ? colorScheme.primary.withValues(alpha: 0.10)
@@ -392,16 +461,12 @@ class _NavItem extends StatelessWidget {
           borderRadius: BorderRadius.circular(12),
           child: Container(
             height: 42,
-            padding: EdgeInsets.symmetric(
-              horizontal: collapsed ? 0 : 13,
-            ),
+            padding: EdgeInsets.symmetric(horizontal: collapsed ? 0 : 13),
             decoration: selected
                 ? BoxDecoration(
                     borderRadius: BorderRadius.circular(12),
                     border: Border.all(
-                      color: colorScheme.primary.withValues(
-                        alpha: 0.15,
-                      ),
+                      color: colorScheme.primary.withValues(alpha: 0.15),
                     ),
                   )
                 : null,
@@ -410,15 +475,11 @@ class _NavItem extends StatelessWidget {
                   ? MainAxisAlignment.center
                   : MainAxisAlignment.start,
               children: [
-                Icon(
-                  icon,
-                  size: 20,
-                  color: foregroundColor,
-                ),
+                Icon(icon, size: 20, color: foregroundColor),
                 if (!collapsed) ...[
                   const SizedBox(width: 13),
                   Expanded(
-                    child: Text(
+                    child: UiText(
                       label,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
@@ -440,7 +501,7 @@ class _NavItem extends StatelessWidget {
 
     if (collapsed) {
       return Tooltip(
-        message: label,
+        message: tr(context, label),
         waitDuration: const Duration(milliseconds: 250),
         child: item,
       );
@@ -453,17 +514,18 @@ class _NavItem extends StatelessWidget {
 class _DashboardContent extends StatefulWidget {
   final ValueChanged<ProjectModel> onProjectSelected;
   final VoidCallback onCreateProject;
+  final VoidCallback onExisting;
   final VoidCallback onOpenWorkspace;
 
   const _DashboardContent({
     required this.onProjectSelected,
     required this.onCreateProject,
+    required this.onExisting,
     required this.onOpenWorkspace,
   });
 
   @override
-  State<_DashboardContent> createState() =>
-      _DashboardContentState();
+  State<_DashboardContent> createState() => _DashboardContentState();
 }
 
 class _DashboardContentState extends State<_DashboardContent> {
@@ -482,8 +544,7 @@ class _DashboardContentState extends State<_DashboardContent> {
   }
 
   Future<List<ProjectModel>> _loadProjects() {
-    final repository =
-        AppDependenciesScope.of(context).projectRepository;
+    final repository = AppDependenciesScope.of(context).projectRepository;
 
     return repository.getProjects();
   }
@@ -502,30 +563,15 @@ class _DashboardContentState extends State<_DashboardContent> {
           final width = constraints.maxWidth;
           final height = constraints.maxHeight;
 
-          final designHeight = height < 650
-              ? 560.0
-              : height < 760
-                  ? 620.0
-                  : 700.0;
-
-          return Center(
-            child: FittedBox(
-              fit: BoxFit.scaleDown,
-              alignment: Alignment.topCenter,
-              child: SizedBox(
-                width: width,
-                height: designHeight,
-                child: _DashboardLayout(
-                  compact: width < 950,
-                  height: designHeight,
-                  projectsFuture: _projectsFuture,
-                  onReloadProjects: _reloadProjects,
-                  onProjectSelected: widget.onProjectSelected,
-                  onCreateProject: widget.onCreateProject,
-                  onOpenWorkspace: widget.onOpenWorkspace,
-                ),
-              ),
-            ),
+          return _DashboardLayout(
+            compact: width < 720,
+            height: height,
+            projectsFuture: _projectsFuture,
+            onReloadProjects: _reloadProjects,
+            onProjectSelected: widget.onProjectSelected,
+            onCreateProject: widget.onCreateProject,
+            onExisting: widget.onExisting,
+            onOpenWorkspace: widget.onOpenWorkspace,
           );
         },
       ),
@@ -541,6 +587,7 @@ class _DashboardLayout extends StatelessWidget {
   final VoidCallback onReloadProjects;
   final ValueChanged<ProjectModel> onProjectSelected;
   final VoidCallback onCreateProject;
+  final VoidCallback onExisting;
   final VoidCallback onOpenWorkspace;
 
   const _DashboardLayout({
@@ -550,6 +597,7 @@ class _DashboardLayout extends StatelessWidget {
     required this.onReloadProjects,
     required this.onProjectSelected,
     required this.onCreateProject,
+    required this.onExisting,
     required this.onOpenWorkspace,
   });
 
@@ -561,114 +609,91 @@ class _DashboardLayout extends StatelessWidget {
 
     final verticalPadding = height < 620 ? 14.0 : 24.0;
 
-    return Padding(
+    final actions = [
+      _ActionCard(
+        icon: Icons.add_circle_outline_rounded,
+        title: 'New Project',
+        subtitle: 'Create a new embedded project',
+        onTap: onCreateProject,
+      ),
+      _ActionCard(
+        icon: Icons.folder_open_rounded,
+        title: 'Open Existing Project',
+        subtitle: 'Choose a project folder',
+        onTap: onExisting,
+      ),
+      _ActionCard(
+        icon: Icons.open_in_new_rounded,
+        title: 'Open Workspace',
+        subtitle: 'Open the IDE workspace',
+        onTap: onOpenWorkspace,
+      ),
+    ];
+    final recent = _RecentSessionsCard(
+      compact: compact,
+      projectsFuture: projectsFuture,
+      onReload: onReloadProjects,
+      onProjectSelected: onProjectSelected,
+    );
+    final status = _SystemStatusCard(compact: compact);
+    return ListView(
       padding: EdgeInsets.fromLTRB(
         horizontalPadding,
         verticalPadding,
         horizontalPadding,
         verticalPadding,
       ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      'LPC1768 Simulator',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: compact
-                          ? theme.textTheme.headlineSmall
-                          : theme.textTheme.headlineMedium,
-                    ),
-                    const SizedBox(height: 4),
-                    Text(
-                      'Offline ARM Cortex-M3 simulation environment',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: theme.textTheme.bodyMedium,
-                    ),
-                  ],
-                ),
+      children: [
+        Row(
+          children: [
+            Expanded(
+              child: UiText(
+                'LPC1768 Simulator',
+                style: theme.textTheme.headlineMedium,
               ),
-              const SizedBox(width: 16),
-              const _OnlineStatusBadge(),
-            ],
-          ),
-
-          const SizedBox(height: 16),
-
-          Text(
-            'Quick Actions',
-            style: theme.textTheme.titleMedium,
-          ),
-
-          const SizedBox(height: 8),
-
+            ),
+            if (!compact) const _OnlineStatusBadge(),
+          ],
+        ),
+        const SizedBox(height: 14),
+        if (compact)
+          for (final action in actions)
+            ConstrainedBox(
+              constraints: const BoxConstraints(minHeight: 73),
+              child: action,
+            )
+        else
           SizedBox(
-            height: compact ? 92 : 105,
+            height: 100,
             child: Row(
               children: [
-                Expanded(
-                  child: _ActionCard(
-                    icon: Icons.add_circle_outline_rounded,
-                    title: 'New Project',
-                    subtitle: 'Create a new embedded project',
-                    onTap: onCreateProject,
+                for (final action in actions)
+                  Expanded(
+                    child: Padding(
+                      padding: const EdgeInsets.all(4),
+                      child: action,
+                    ),
                   ),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: _ActionCard(
-                    icon: Icons.upload_file_rounded,
-                    title: 'Load Firmware',
-                    subtitle: 'Load an ELF firmware image',
-                  ),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: _ActionCard(
-                    icon: Icons.open_in_new_rounded,
-                    title: 'Open Workspace',
-                    subtitle: 'Open the IDE workspace',
-                    onTap: onOpenWorkspace,
-                  ),
-                ),
               ],
             ),
           ),
-
-          const SizedBox(height: 14),
-
-          Expanded(
+        const SizedBox(height: 12),
+        if (compact) ...[
+          SizedBox(height: 235, child: status),
+          SizedBox(height: 220, child: recent),
+        ] else
+          SizedBox(
+            height: (height - 180).clamp(240, 460),
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Expanded(
-                  flex: 4,
-                  child: _RecentSessionsCard(
-                    compact: compact,
-                    projectsFuture: projectsFuture,
-                    onReload: onReloadProjects,
-                    onProjectSelected: onProjectSelected,
-                  ),
-                ),
+                Expanded(flex: 4, child: recent),
                 const SizedBox(width: 14),
-                Expanded(
-                  flex: 6,
-                  child: _SystemStatusCard(
-                    compact: compact,
-                  ),
-                ),
+                Expanded(flex: 6, child: status),
               ],
             ),
           ),
-        ],
-      ),
+      ],
     );
   }
 }
@@ -682,16 +707,11 @@ class _OnlineStatusBadge extends StatelessWidget {
     final colorScheme = theme.colorScheme;
 
     return Container(
-      padding: const EdgeInsets.symmetric(
-        horizontal: 11,
-        vertical: 7,
-      ),
+      padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 7),
       decoration: BoxDecoration(
         color: colorScheme.primary.withValues(alpha: 0.08),
         borderRadius: BorderRadius.circular(30),
-        border: Border.all(
-          color: colorScheme.primary.withValues(alpha: 0.18),
-        ),
+        border: Border.all(color: colorScheme.primary.withValues(alpha: 0.18)),
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
@@ -705,8 +725,8 @@ class _OnlineStatusBadge extends StatelessWidget {
             ),
           ),
           const SizedBox(width: 7),
-          Text(
-            'Offline Ready',
+          UiText(
+            'Desktop',
             style: theme.textTheme.bodySmall?.copyWith(
               fontWeight: FontWeight.w600,
               color: colorScheme.primary,
@@ -751,11 +771,7 @@ class _ActionCard extends StatelessWidget {
                   color: colorScheme.primary.withValues(alpha: 0.10),
                   borderRadius: BorderRadius.circular(11),
                 ),
-                child: Icon(
-                  icon,
-                  color: colorScheme.primary,
-                  size: 20,
-                ),
+                child: Icon(icon, color: colorScheme.primary, size: 20),
               ),
               const SizedBox(width: 11),
               Expanded(
@@ -763,14 +779,14 @@ class _ActionCard extends StatelessWidget {
                   mainAxisAlignment: MainAxisAlignment.center,
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(
+                    UiText(
                       title,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: theme.textTheme.titleSmall,
                     ),
                     const SizedBox(height: 4),
-                    Text(
+                    UiText(
                       subtitle,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
@@ -817,17 +833,16 @@ class _RecentSessionsCard extends StatelessWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-
             Row(
               children: [
                 Expanded(
-                  child: Text(
+                  child: UiText(
                     'Recent Projects',
                     style: theme.textTheme.titleMedium,
                   ),
                 ),
-                Text(
-                  'MOCK',
+                UiText(
+                  'RECENT',
                   style: theme.textTheme.labelSmall?.copyWith(
                     color: colorScheme.primary,
                     fontWeight: FontWeight.bold,
@@ -835,7 +850,7 @@ class _RecentSessionsCard extends StatelessWidget {
                 ),
                 const SizedBox(width: 8),
                 IconButton(
-                  tooltip: 'Refresh projects',
+                  tooltip: tr(context, 'Refresh projects'),
                   onPressed: onReload,
                   icon: const Icon(Icons.refresh_rounded),
                   iconSize: 19,
@@ -845,19 +860,13 @@ class _RecentSessionsCard extends StatelessWidget {
 
             const SizedBox(height: 8),
 
-
             Expanded(
               child: FutureBuilder<List<ProjectModel>>(
                 future: projectsFuture,
                 builder: (context, snapshot) {
-
-                  if (snapshot.connectionState ==
-                      ConnectionState.waiting) {
-                    return const Center(
-                      child: CircularProgressIndicator(),
-                    );
+                  if (snapshot.connectionState == ConnectionState.waiting) {
+                    return const Center(child: CircularProgressIndicator());
                   }
-
 
                   if (snapshot.hasError) {
                     return Center(
@@ -870,7 +879,7 @@ class _RecentSessionsCard extends StatelessWidget {
                             size: 30,
                           ),
                           const SizedBox(height: 8),
-                          Text(
+                          UiText(
                             'Could not load projects',
                             textAlign: TextAlign.center,
                             style: theme.textTheme.titleSmall,
@@ -878,7 +887,7 @@ class _RecentSessionsCard extends StatelessWidget {
                           const SizedBox(height: 8),
                           TextButton(
                             onPressed: onReload,
-                            child: const Text('Try Again'),
+                            child: const UiText('Try Again'),
                           ),
                         ],
                       ),
@@ -887,38 +896,17 @@ class _RecentSessionsCard extends StatelessWidget {
 
                   final projects = snapshot.data ?? [];
 
-
                   if (projects.isEmpty) {
-                    return Center(
-                      child: Column(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: [
-                          Icon(
-                            Icons.folder_open_rounded,
-                            size: 34,
-                            color: colorScheme.primary,
-                          ),
-                          const SizedBox(height: 9),
-                          Text(
-                            'No projects found',
-                            style: theme.textTheme.titleSmall,
-                          ),
-                          const SizedBox(height: 4),
-                          Text(
-                            'Create a project to get started',
-                            textAlign: TextAlign.center,
-                            style: theme.textTheme.bodySmall,
-                          ),
-                        ],
+                    return const Center(
+                      child: UiText(
+                        'No recent projects',
+                        textAlign: TextAlign.center,
                       ),
                     );
                   }
-
-
                   return ListView.separated(
                     itemCount: projects.length,
-                    separatorBuilder: (_, __) =>
-                        const SizedBox(height: 8),
+                    separatorBuilder: (_, __) => const SizedBox(height: 8),
                     itemBuilder: (context, index) {
                       final project = projects[index];
 
@@ -928,63 +916,63 @@ class _RecentSessionsCard extends StatelessWidget {
                           borderRadius: BorderRadius.circular(12),
                           onTap: () => onProjectSelected(project),
                           child: Container(
-                        padding: const EdgeInsets.all(11),
-                        decoration: BoxDecoration(
-                          color: colorScheme.primary.withValues(
-                            alpha: 0.045,
-                          ),
-                          borderRadius: BorderRadius.circular(12),
-                          border: Border.all(
-                            color: theme.dividerColor,
-                          ),
-                        ),
-                        child: Row(
-                          children: [
-                            Container(
-                              width: 36,
-                              height: 36,
-                              decoration: BoxDecoration(
-                                color: colorScheme.primary.withValues(
-                                  alpha: 0.10,
+                            padding: const EdgeInsets.all(11),
+                            decoration: BoxDecoration(
+                              color: colorScheme.primary.withValues(
+                                alpha: 0.045,
+                              ),
+                              borderRadius: BorderRadius.circular(12),
+                              border: Border.all(color: theme.dividerColor),
+                            ),
+                            child: Row(
+                              children: [
+                                Container(
+                                  width: 36,
+                                  height: 36,
+                                  decoration: BoxDecoration(
+                                    color: colorScheme.primary.withValues(
+                                      alpha: 0.10,
+                                    ),
+                                    borderRadius: BorderRadius.circular(10),
+                                  ),
+                                  child: Icon(
+                                    Icons.folder_rounded,
+                                    color: colorScheme.primary,
+                                    size: 19,
+                                  ),
                                 ),
-                                borderRadius: BorderRadius.circular(10),
-                              ),
-                              child: Icon(
-                                Icons.folder_rounded,
-                                color: colorScheme.primary,
-                                size: 19,
-                              ),
-                            ),
-                            const SizedBox(width: 10),
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment:
-                                    CrossAxisAlignment.start,
-                                children: [
-                                  Text(
-                                    project.name,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: theme.textTheme.titleSmall,
+                                const SizedBox(width: 10),
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        project.name,
+                                        textDirection: TextDirection.ltr,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: theme.textTheme.titleSmall,
+                                      ),
+                                      const SizedBox(height: 3),
+                                      Text(
+                                        project.path,
+                                        textDirection: TextDirection.ltr,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: theme.textTheme.bodySmall,
+                                      ),
+                                    ],
                                   ),
-                                  const SizedBox(height: 3),
-                                  Text(
-                                    project.microcontroller,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: theme.textTheme.bodySmall,
-                                  ),
-                                ],
-                              ),
+                                ),
+                                const SizedBox(width: 5),
+                                Icon(
+                                  Icons.chevron_right_rounded,
+                                  color: colorScheme.primary,
+                                  size: 20,
+                                ),
+                              ],
                             ),
-                            const SizedBox(width: 5),
-                            Icon(
-                              Icons.chevron_right_rounded,
-                              color: colorScheme.primary,
-                              size: 20,
-                            ),
-                          ],
-                        ),
                           ),
                         ),
                       );
@@ -1003,14 +991,19 @@ class _RecentSessionsCard extends StatelessWidget {
 class _SystemStatusCard extends StatelessWidget {
   final bool compact;
 
-  const _SystemStatusCard({
-    required this.compact,
-  });
+  const _SystemStatusCard({required this.compact});
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
     final backend = AppDependenciesScope.of(context).backend;
+    return ListenableBuilder(
+      listenable: backend,
+      builder: (context, _) => _buildStatus(context, backend),
+    );
+  }
+
+  Widget _buildStatus(BuildContext context, BackendController backend) {
+    final theme = Theme.of(context);
     final board = backend.board;
     final ready = backend.isReady;
 
@@ -1024,8 +1017,8 @@ class _SystemStatusCard extends StatelessWidget {
     final (firmware, firmwareStatus) = !ready
         ? ('Unavailable', StatusType.neutral)
         : board.loaded
-            ? (board.firmwareName ?? 'Loaded', StatusType.success)
-            : ('Not Loaded', StatusType.neutral);
+        ? (board.firmwareName ?? 'Loaded', StatusType.success)
+        : ('Not Loaded', StatusType.neutral);
 
     return Card(
       child: Padding(
@@ -1033,10 +1026,7 @@ class _SystemStatusCard extends StatelessWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(
-              'System Status',
-              style: theme.textTheme.titleMedium,
-            ),
+            UiText('System Status', style: theme.textTheme.titleMedium),
             const SizedBox(height: 8),
             Expanded(
               child: Column(
@@ -1084,7 +1074,10 @@ class _SystemStatusCard extends StatelessWidget {
                             icon: Icons.developer_board_rounded,
                             title: 'Hardware',
                             value: ready
-                                ? (board.boardModel?.toUpperCase() ?? 'Ready')
+                                ? (board.boardModel?.toLowerCase() == 'om11043'
+                                      ? 'NXP LPC1768'
+                                      : board.boardModel?.toUpperCase() ??
+                                            'Ready')
                                 : 'Unavailable',
                             status: ready
                                 ? StatusType.neutral
@@ -1104,12 +1097,7 @@ class _SystemStatusCard extends StatelessWidget {
   }
 }
 
-enum StatusType {
-  neutral,
-  success,
-  warning,
-  error,
-}
+enum StatusType { neutral, success, warning, error }
 
 class _StatusCard extends StatelessWidget {
   final IconData icon;
@@ -1156,11 +1144,7 @@ class _StatusCard extends StatelessWidget {
                 color: statusColor.withValues(alpha: 0.10),
                 borderRadius: BorderRadius.circular(10),
               ),
-              child: Icon(
-                icon,
-                size: 17,
-                color: statusColor,
-              ),
+              child: Icon(icon, size: 17, color: statusColor),
             ),
             const SizedBox(width: 9),
             Expanded(
@@ -1168,14 +1152,14 @@ class _StatusCard extends StatelessWidget {
                 mainAxisAlignment: MainAxisAlignment.center,
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(
+                  UiText(
                     title,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: theme.textTheme.bodySmall,
                   ),
                   const SizedBox(height: 2),
-                  Text(
+                  UiText(
                     value,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
@@ -1200,363 +1184,126 @@ class _StatusCard extends StatelessWidget {
 }
 
 class _SettingsPage extends StatelessWidget {
-  final bool isDarkMode;
-  final AppPalette selectedPalette;
-  final VoidCallback onThemeToggle;
-  final ValueChanged<AppPalette> onPaletteSelected;
-
   const _SettingsPage({
     required this.isDarkMode,
     required this.selectedPalette,
     required this.onThemeToggle,
     required this.onPaletteSelected,
+    required this.fontScale,
+    required this.onFontScale,
+    required this.onFontScaleSaved,
   });
+
+  final bool isDarkMode;
+  final AppPalette selectedPalette;
+  final VoidCallback onThemeToggle;
+  final ValueChanged<AppPalette> onPaletteSelected;
+  final double fontScale;
+  final ValueChanged<double> onFontScale, onFontScaleSaved;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-
-    return SafeArea(
-      child: LayoutBuilder(
-        builder: (context, constraints) {
-          final compact = constraints.maxWidth < 900;
-
-          return Padding(
-            padding: EdgeInsets.all(compact ? 20 : 30),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  'Settings',
-                  style: compact
-                      ? theme.textTheme.headlineSmall
-                      : theme.textTheme.headlineMedium,
-                ),
-                const SizedBox(height: 4),
-                Text(
-                  'Customize your LPC1768 Simulator experience',
-                  style: theme.textTheme.bodyMedium,
-                ),
-                const SizedBox(height: 18),
-                Expanded(
-                  child: Row(
-                    children: [
-                      Expanded(
-                        child: _SettingsSection(
-                          title: 'Appearance',
-                          icon: Icons.palette_outlined,
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              _SettingsTile(
-                                icon: isDarkMode
-                                    ? Icons.dark_mode_rounded
-                                    : Icons.light_mode_rounded,
-                                title: 'Interface Mode',
-                                subtitle: isDarkMode
-                                    ? 'Dark interface'
-                                    : 'Light interface',
-                                trailing: Switch.adaptive(
-                                  value: isDarkMode,
-                                  onChanged: (_) => onThemeToggle(),
-                                ),
-                              ),
-                              const SizedBox(height: 14),
-                              Text(
-                                'Color Palette',
-                                style: theme.textTheme.titleMedium,
-                              ),
-                              const SizedBox(height: 8),
-                              Expanded(
-                                child: GridView.count(
-                                  crossAxisCount: compact ? 2 : 3,
-                                  crossAxisSpacing: 9,
-                                  mainAxisSpacing: 9,
-                                  children: AppPalette.values
-                                      .map(
-                                        (palette) => _PaletteCard(
-                                          palette: palette,
-                                          selected:
-                                              palette == selectedPalette,
-                                          onTap: () =>
-                                              onPaletteSelected(palette),
-                                        ),
-                                      )
-                                      .toList(),
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                      if (!compact) ...[
-                        const SizedBox(width: 16),
-                        Expanded(
-                          child: _SettingsSection(
-                            title: 'Interface',
-                            icon: Icons.tune_rounded,
-                            child: Column(
-                              children: [
-                                _SettingsInfoRow(
-                                  title: 'Navigation',
-                                  value: 'Collapsible sidebar',
-                                ),
-                                _SettingsInfoRow(
-                                  title: 'Layout',
-                                  value: 'Responsive Desktop',
-                                ),
-                                _SettingsInfoRow(
-                                  title: 'Theme',
-                                  value: selectedPalette.name,
-                                ),
-                                _SettingsInfoRow(
-                                  title: 'Runtime',
-                                  value: 'Offline',
-                                ),
-                              ],
-                            ),
-                          ),
-                        ),
-                      ],
-                    ],
-                  ),
-                ),
-              ],
-            ),
-          );
-        },
-      ),
-    );
-  }
-}
-
-class _SettingsSection extends StatelessWidget {
-  final String title;
-  final IconData icon;
-  final Widget child;
-
-  const _SettingsSection({
-    required this.title,
-    required this.icon,
-    required this.child,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final colorScheme = theme.colorScheme;
-
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(18),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
+    return ListView(
+      padding: const EdgeInsets.all(20),
+      children: [
+        Wrap(
+          spacing: 16,
+          runSpacing: 8,
+          crossAxisAlignment: WrapCrossAlignment.center,
           children: [
-            Row(
-              children: [
-                Container(
-                  width: 36,
-                  height: 36,
-                  decoration: BoxDecoration(
-                    color: colorScheme.primary.withValues(alpha: 0.10),
-                    borderRadius: BorderRadius.circular(11),
-                  ),
-                  child: Icon(
-                    icon,
-                    color: colorScheme.primary,
-                    size: 19,
-                  ),
-                ),
-                const SizedBox(width: 11),
-                Text(
-                  title,
-                  style: theme.textTheme.titleLarge,
-                ),
-              ],
-            ),
-            const SizedBox(height: 14),
-            Expanded(
-              child: child,
-            ),
+            UiText('Settings', style: theme.textTheme.headlineMedium),
+            const LanguagePicker(),
           ],
         ),
-      ),
-    );
-  }
-}
-
-class _SettingsTile extends StatelessWidget {
-  final IconData icon;
-  final String title;
-  final String subtitle;
-  final Widget trailing;
-
-  const _SettingsTile({
-    required this.icon,
-    required this.title,
-    required this.subtitle,
-    required this.trailing,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-
-    return Container(
-      padding: const EdgeInsets.all(12),
-      decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(
-          color: theme.dividerColor,
-        ),
-      ),
-      child: Row(
-        children: [
-          Icon(
-            icon,
-            color: theme.colorScheme.primary,
-          ),
-          const SizedBox(width: 10),
-          Expanded(
+        const SizedBox(height: 12),
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.all(14),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(
-                  title,
-                  style: theme.textTheme.titleSmall,
+                UiText('Appearance', style: theme.textTheme.titleLarge),
+                SwitchListTile.adaptive(
+                  contentPadding: EdgeInsets.zero,
+                  title: const UiText('Dark interface'),
+                  value: isDarkMode,
+                  onChanged: selectedPalette.fixedBrightness == null
+                      ? (_) => onThemeToggle()
+                      : null,
                 ),
-                const SizedBox(height: 2),
-                Text(
-                  subtitle,
-                  style: theme.textTheme.bodySmall,
+                UiText('Color Palette', style: theme.textTheme.titleMedium),
+                const SizedBox(height: 6),
+                if (MediaQuery.sizeOf(context).width < 680)
+                  DropdownButton<AppPalette>(
+                    key: const ValueKey('palette-picker'),
+                    value: selectedPalette,
+                    items: [
+                      for (final palette in AppPalette.values)
+                        DropdownMenuItem(
+                          value: palette,
+                          child: UiText(palette.label),
+                        ),
+                    ],
+                    onChanged: (value) => onPaletteSelected(value!),
+                  )
+                else
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 6,
+                    children: [
+                      for (final palette in AppPalette.values)
+                        ChoiceChip(
+                          label: UiText(palette.label),
+                          avatar: Icon(
+                            palette.icon,
+                            color: palette.fixedBrightness == null
+                                ? palette.accent(isDarkMode)
+                                : theme.colorScheme.onSurfaceVariant,
+                          ),
+                          selected: selectedPalette == palette,
+                          onSelected: (_) => onPaletteSelected(palette),
+                        ),
+                    ],
+                  ),
+                const SizedBox(height: 16),
+                Wrap(
+                  spacing: 12,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    UiText('Font size', style: theme.textTheme.titleMedium),
+                    Text('${(fontScale * 100).round()}%'),
+                    TextButton(
+                      onPressed: fontScale == 1
+                          ? null
+                          : () {
+                              onFontScale(1);
+                              onFontScaleSaved(1);
+                            },
+                      child: const UiText('Reset font size'),
+                    ),
+                  ],
+                ),
+                ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 440),
+                  child: Slider(
+                    value: fontScale,
+                    min: minFontScale,
+                    max: maxFontScale,
+                    divisions: 10,
+                    label: '${(fontScale * 100).round()}%',
+                    semanticFormatterCallback: (v) => '${(v * 100).round()}%',
+                    onChanged: onFontScale,
+                    onChangeEnd: onFontScaleSaved,
+                  ),
                 ),
               ],
             ),
           ),
-          trailing,
-        ],
-      ),
-    );
-  }
-}
-
-class _SettingsInfoRow extends StatelessWidget {
-  final String title;
-  final String value;
-
-  const _SettingsInfoRow({
-    required this.title,
-    required this.value,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 12),
-      child: Row(
-        children: [
-          Expanded(
-            child: Text(
-              title,
-              style: theme.textTheme.bodyMedium,
-            ),
-          ),
-          Text(
-            value,
-            style: theme.textTheme.titleSmall?.copyWith(
-              color: theme.colorScheme.primary,
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _PaletteCard extends StatelessWidget {
-  final AppPalette palette;
-  final bool selected;
-  final VoidCallback onTap;
-
-  const _PaletteCard({
-    required this.palette,
-    required this.selected,
-    required this.onTap,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final color = palette.primaryColor;
-
-    return Material(
-      color: Colors.transparent,
-      child: InkWell(
-        borderRadius: BorderRadius.circular(13),
-        onTap: onTap,
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 180),
-          padding: const EdgeInsets.all(10),
-          decoration: BoxDecoration(
-            color: color.withValues(
-              alpha: selected ? 0.13 : 0.06,
-            ),
-            borderRadius: BorderRadius.circular(13),
-            border: Border.all(
-              color: selected
-                  ? color
-                  : color.withValues(alpha: 0.18),
-              width: selected ? 1.5 : 1,
-            ),
-          ),
-          child: Column(
-            mainAxisAlignment: MainAxisAlignment.center,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                children: [
-                  Container(
-                    width: 28,
-                    height: 28,
-                    decoration: BoxDecoration(
-                      color: color.withValues(alpha: 0.16),
-                      shape: BoxShape.circle,
-                    ),
-                    child: Icon(
-                      palette.icon,
-                      size: 15,
-                      color: color,
-                    ),
-                  ),
-                  const Spacer(),
-                  if (selected)
-                    Icon(
-                      Icons.check_circle_rounded,
-                      color: color,
-                      size: 17,
-                    ),
-                ],
-              ),
-              const SizedBox(height: 6),
-              Text(
-                palette.name,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: theme.textTheme.titleSmall,
-              ),
-              const SizedBox(height: 1),
-              Text(
-                palette.description,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: theme.textTheme.bodySmall,
-              ),
-            ],
-          ),
         ),
-      ),
+        const SizedBox(height: 12),
+        LpcHelpCard(settings: AppDependenciesScope.of(context).settings),
+      ],
     );
   }
 }
@@ -1567,206 +1314,126 @@ class _AboutPage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final colorScheme = theme.colorScheme;
-
-    return SafeArea(
-      child: LayoutBuilder(
-        builder: (context, constraints) {
-          final compact = constraints.maxWidth < 900;
-
-          return Padding(
-            padding: EdgeInsets.all(compact ? 20 : 30),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  'About',
-                  style: compact
-                      ? theme.textTheme.headlineSmall
-                      : theme.textTheme.headlineMedium,
-                ),
-                const SizedBox(height: 4),
-                Text(
-                  'LPC1768 Simulator',
-                  style: theme.textTheme.bodyMedium,
-                ),
-                const SizedBox(height: 18),
-                Expanded(
-                  child: Row(
-                    children: [
-                      Expanded(
-                        flex: 4,
-                        child: Card(
-                          child: Padding(
-                            padding: const EdgeInsets.all(20),
-                            child: Column(
-                              mainAxisAlignment: MainAxisAlignment.center,
-                              children: [
-                                Container(
-                                  width: 68,
-                                  height: 68,
-                                  decoration: BoxDecoration(
-                                    color: colorScheme.primary.withValues(
-                                      alpha: 0.12,
-                                    ),
-                                    borderRadius: BorderRadius.circular(20),
-                                    border: Border.all(
-                                      color: colorScheme.primary.withValues(
-                                        alpha: 0.25,
-                                      ),
-                                    ),
-                                  ),
-                                  child: Icon(
-                                    Icons.memory_rounded,
-                                    size: 34,
-                                    color: colorScheme.primary,
-                                  ),
+    return LayoutBuilder(
+      builder: (context, bounds) {
+        final columns = bounds.maxWidth >= 900
+            ? 3
+            : bounds.maxWidth >= 540
+            ? 2
+            : 1;
+        final cards = <Widget>[
+          for (final member in teamMembers)
+            Card(
+              margin: EdgeInsets.zero,
+              child: Padding(
+                padding: const EdgeInsets.all(12),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    UiText(member.name, style: theme.textTheme.titleMedium),
+                    UiText(member.role, style: theme.textTheme.titleSmall),
+                    if (member.responsibilities.isNotEmpty) ...[
+                      const SizedBox(height: 8),
+                      UiText(member.responsibilities),
+                    ],
+                    if (member.technologies.isNotEmpty) ...[
+                      const SizedBox(height: 10),
+                      Wrap(
+                        spacing: 6,
+                        runSpacing: 6,
+                        children: [
+                          for (final technology in member.technologies)
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 8,
+                                vertical: 4,
+                              ),
+                              decoration: BoxDecoration(
+                                color: theme.colorScheme.secondaryContainer,
+                                borderRadius: BorderRadius.circular(6),
+                              ),
+                              child: Text(
+                                technology,
+                                textDirection: TextDirection.ltr,
+                                style: theme.textTheme.labelSmall?.copyWith(
+                                  color: theme.colorScheme.onSecondaryContainer,
+                                  fontFamily: 'monospace',
                                 ),
-                                const SizedBox(height: 14),
-                                Text(
-                                  'LPC1768 Simulator',
-                                  textAlign: TextAlign.center,
-                                  style: theme.textTheme.headlineSmall,
-                                ),
-                                const SizedBox(height: 7),
-                                Text(
-                                  'Offline ARM Cortex-M3 simulation environment',
-                                  textAlign: TextAlign.center,
-                                  style: theme.textTheme.bodyMedium,
-                                ),
-                              ],
+                              ),
                             ),
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 16),
-                      Expanded(
-                        flex: 6,
-                        child: Card(
-                          child: Padding(
-                            padding: const EdgeInsets.all(20),
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  'Team',
-                                  style: theme.textTheme.titleLarge,
-                                ),
-                                const SizedBox(height: 12),
-                                Expanded(
-                                  child: GridView.count(
-                                    crossAxisCount: compact ? 1 : 2,
-                                    crossAxisSpacing: 10,
-                                    mainAxisSpacing: 10,
-                                    children: const [
-                                      _TeamMemberCard(
-                                        name: 'Team Member 1',
-                                        role: 'M1',
-                                      ),
-                                      _TeamMemberCard(
-                                        name: 'Team Member 2',
-                                        role: 'M2',
-                                      ),
-                                      _TeamMemberCard(
-                                        name: 'Team Member 3',
-                                        role: 'M3',
-                                      ),
-                                      _TeamMemberCard(
-                                        name: 'Hasti Shamsini',
-                                        role: 'M4 · Flutter Desktop Frontend',
-                                      ),
-                                      _TeamMemberCard(
-                                        name: 'Team Member 5',
-                                        role: 'M5',
-                                      ),
-                                      _TeamMemberCard(
-                                        name: 'Team Member 6',
-                                        role: 'M6',
-                                      ),
-                                      _TeamMemberCard(
-                                        name: 'Team Member 7',
-                                        role: 'M7 · QA / Validation',
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ),
+                        ],
                       ),
                     ],
-                  ),
+                    const SizedBox(height: 6),
+                    if (member.email.isNotEmpty)
+                      ContactLink(
+                        label: member.email,
+                        address: member.email,
+                        url: Uri(scheme: 'mailto', path: member.email),
+                        icon: FontAwesomeIcons.envelope,
+                      ),
+                    if (member.github.isNotEmpty)
+                      ContactLink(
+                        label: member.github,
+                        address: Uri.https(
+                          'github.com',
+                          member.github,
+                        ).toString(),
+                        url: Uri.https('github.com', member.github),
+                        icon: FontAwesomeIcons.github,
+                      ),
+                  ],
                 ),
-              ],
+              ),
             ),
-          );
-        },
-      ),
-    );
-  }
-}
-
-class _TeamMemberCard extends StatelessWidget {
-  final String name;
-  final String role;
-
-  const _TeamMemberCard({
-    required this.name,
-    required this.role,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final colorScheme = theme.colorScheme;
-
-    return Container(
-      padding: const EdgeInsets.all(11),
-      decoration: BoxDecoration(
-        color: colorScheme.primary.withValues(alpha: 0.045),
-        borderRadius: BorderRadius.circular(13),
-        border: Border.all(
-          color: colorScheme.primary.withValues(alpha: 0.12),
-        ),
-      ),
-      child: Row(
-        children: [
-          CircleAvatar(
-            radius: 18,
-            backgroundColor: colorScheme.primary.withValues(
-              alpha: 0.12,
-            ),
-            child: Icon(
-              Icons.person_rounded,
-              size: 18,
-              color: colorScheme.primary,
-            ),
-          ),
-          const SizedBox(width: 9),
-          Expanded(
-            child: Column(
-              mainAxisAlignment: MainAxisAlignment.center,
-              crossAxisAlignment: CrossAxisAlignment.start,
+          const CommunityLinksCard(),
+        ];
+        return ListView(
+          key: const ValueKey('about-content'),
+          padding: const EdgeInsets.all(20),
+          children: [
+            UiText('About', style: theme.textTheme.headlineMedium),
+            const SizedBox(height: 8),
+            const UiText('LPC1768 Simulator'),
+            const UiText('Offline ARM Cortex-M3 simulation environment'),
+            const SizedBox(height: 8),
+            const Wrap(
+              spacing: 16,
+              runSpacing: 6,
               children: [
-                Text(
-                  name,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: theme.textTheme.titleSmall,
-                ),
-                const SizedBox(height: 2),
-                Text(
-                  role,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: theme.textTheme.bodySmall,
-                ),
+                UiText('Version 1.0.0'),
+                UiText('Build season · Fall 2026'),
               ],
             ),
-          ),
-        ],
-      ),
+            const SizedBox(height: 18),
+            UiText('Team', style: theme.textTheme.titleLarge),
+            const SizedBox(height: 8),
+            Column(
+              children: [
+                for (var start = 0; start < cards.length; start += columns)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 10),
+                    child: IntrinsicHeight(
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          for (var column = 0; column < columns; column++) ...[
+                            if (column > 0) const SizedBox(width: 10),
+                            Expanded(
+                              child: start + column < cards.length
+                                  ? cards[start + column]
+                                  : const SizedBox.shrink(),
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ],
+        );
+      },
     );
   }
 }

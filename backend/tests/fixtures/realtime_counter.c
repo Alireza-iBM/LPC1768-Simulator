@@ -18,8 +18,9 @@ void init(void) {
     LPC_SC->PCONP |= (1U << 1);
     LPC_SC->PCLKSEL0 &= ~(3U << 2);
     LPC_TIM0->TCR = 0x02;
-    LPC_TIM0->PR = (SystemCoreClock / 4 / 1000) - 1;
-    LPC_TIM0->MR0 = 1;
+    // TC holds both 0 and MR0 for a full prescaled interval.
+    LPC_TIM0->PR = 0;
+    LPC_TIM0->MR0 = (SystemCoreClock / 4 / 1000) - 1;
     LPC_TIM0->MCR = 0x03; // MR0 flag + reset on match
     LPC_TIM0->IR = 0xFF;
     LPC_TIM0->TCR = 0x01;
