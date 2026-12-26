@@ -15,6 +15,21 @@ TIMER0 = 0x40004000
 MAILBOX = 0x10007000
 
 
+@pytest.mark.parametrize("realtime", [False, True])
+def test_manual_slice_deadline_matches_clock_mode(monkeypatch, realtime):
+    rt = Runtime(start_worker=False, realtime=realtime)
+    try:
+        rt.load((Path("examples") / "idle.hex").read_text())
+        rt.control("run")
+        calls = []
+        monkeypatch.setattr(rt.machine, "run",
+                            lambda count, **kw: calls.append((count, kw["timeout_us"])))
+        rt._run_slice()
+        assert calls == [(20000, 1000 if realtime else 0)]
+    finally:
+        rt.close()
+
+
 class Clock:
     def __init__(self):
         self.ns = 0

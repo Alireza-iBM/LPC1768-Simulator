@@ -77,7 +77,12 @@ class Runtime:
                 # most of its work in RAM retire more instructions per burst.
                 bulk = cooperative and not self._needs_fast_service()
                 budget = 240000 if bulk else (6000 if cooperative else 20000)
-                self.machine.run(budget, timeout_us=2000 if bulk else 1000,
+                # Manual, offline stepping is bounded by the instruction count.
+                # A host deadline can expire before startup reaches a reset.
+                deadline_us = 2000 if bulk else 1000
+                if not self.realtime and self.thread is None:
+                    deadline_us = 0
+                self.machine.run(budget, timeout_us=deadline_us,
                                  until=limit, fast=fast)
                 if self.machine.reset_requested:
                     self._system_reset()
