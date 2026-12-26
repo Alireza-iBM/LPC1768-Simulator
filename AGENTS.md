@@ -1,5 +1,7 @@
 # Repository Instructions for AI Coding Agents
 
+The QEMU and FastAPI instructions below apply to the historical stack in `apps/`, `engine/` and `protocol/`. The maintained OM11043 desktop lab uses `app/` and `backend/` from the om11043-complete branch. See the root README for its test commands and boundaries. Keep the two implementations separate.
+
 Before making any change, read [docs/AI_AGENT_GUIDE.md](docs/AI_AGENT_GUIDE.md).
 
 This repository is an existing LPC1768 IDE and QEMU-based software-simulator project. It is not a blank template.

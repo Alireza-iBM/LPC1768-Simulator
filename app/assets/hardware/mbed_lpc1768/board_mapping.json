@@ -1,0 +1,111 @@
+{
+  "board": {
+    "name": "mbed NXP LPC1768",
+    "model": "OM11043",
+    "mcu": "LPC1768",
+    "core": "ARM Cortex-M3",
+    "clock_mhz": 96,
+    "flash_kb": 512,
+    "ram_kb": 64,
+    "dip_total_pins": 40
+  },
+  "sources": {
+    "schematic": "board_schematic.pdf",
+    "mcu_assignments": "schematic_page_3.webp",
+    "dip_pinout": "board_mcu_assignments.png",
+    "manufacturer": "NXP"
+  },
+  "dip_gpio_mapping": {
+    "5": "P0.9",
+    "6": "P0.8",
+    "7": "P0.7",
+    "8": "P0.6",
+    "9": "P0.0",
+    "10": "P0.1",
+    "11": "P0.18",
+    "12": "P0.17",
+    "13": "P0.15",
+    "14": "P0.16",
+    "15": "P0.23",
+    "16": "P0.24",
+    "17": "P0.25",
+    "18": "P0.26",
+    "19": "P1.30",
+    "20": "P1.31",
+    "21": "P2.5",
+    "22": "P2.4",
+    "23": "P2.3",
+    "24": "P2.2",
+    "25": "P2.1",
+    "26": "P2.0",
+    "27": "P0.11",
+    "28": "P0.10",
+    "29": "P0.5",
+    "30": "P0.4"
+  },
+  "onboard_leds": [
+    {
+      "id": "LED1",
+      "schematic_net": "LED-1",
+      "gpio": "P1.18",
+      "active_level": null,
+      "series_resistor_ohms": 220
+    },
+    {
+      "id": "LED2",
+      "schematic_net": "LED-2",
+      "gpio": "P1.20",
+      "active_level": null,
+      "series_resistor_ohms": 220
+    },
+    {
+      "id": "LED3",
+      "schematic_net": "LED-3",
+      "gpio": "P1.21",
+      "active_level": null,
+      "series_resistor_ohms": 220
+    },
+    {
+      "id": "LED4",
+      "schematic_net": "LED-4",
+      "gpio": "P1.23",
+      "active_level": null,
+      "series_resistor_ohms": 220
+    }
+  ],
+  "uart": {
+    "UART1": {
+      "tx": {
+        "gpio": "P0.15",
+        "dip": 13
+      },
+      "rx": {
+        "gpio": "P0.16",
+        "dip": 14
+      }
+    }
+  },
+  "unverified_dip_pins": [
+    1,
+    2,
+    3,
+    4,
+    31,
+    32,
+    33,
+    34,
+    35,
+    36,
+    37,
+    38,
+    39,
+    40
+  ],
+  "notes": [
+    "The LPC1768 MCU is an LQFP device mounted on the OM11043 board.",
+    "The board uses a 40-pin DIP-style form factor.",
+    "Onboard LEDs are separate board components, not DIP GPIO pins.",
+    "Unverified pins must not be assigned guessed GPIO mappings.",
+    "UART1 is available on DIP13 and DIP14."
+  ]
+}
